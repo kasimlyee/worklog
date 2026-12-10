@@ -33,8 +33,8 @@ describe('PDF layout', () => {
     );
     const all = texts(layoutReport(model, measure).flatMap((page) => page.items));
 
-    expect(all).toEqual(expect.arrayContaining(['ENTRIES', 'ISSUE', 'DEADLINE', 'RESOLVED', 'STATUS']));
-    expect(all).toContain('Merged');
+    expect(all).toEqual(expect.arrayContaining(['DONE', 'WORK', 'PULL REQUESTS', 'STATUS', 'PEOPLE']));
+    expect(all).toContain('Fixed');
   });
 
   it('repeats the column headings when a table continues on a new page, and numbers every page', () => {
@@ -45,8 +45,8 @@ describe('PDF layout', () => {
     for (const [index, page] of pages.entries()) {
       expect(texts(page.items)).toContain(`Page ${String(index + 1)} of ${String(pages.length)}`);
     }
-    // After the "continued" line, each later page starts with the table's column headings.
-    for (const page of pages.slice(1)) {
+    // After the "continued" line, a page the Done table runs onto starts with its column headings.
+    for (const page of pages.slice(1, -1)) {
       const [continued, heading] = texts(page.items);
       expect(continued).toBe('Atlas · Daily report · continued');
       expect(heading).toMatch(/^[A-Z ]+$/);

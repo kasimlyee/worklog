@@ -521,7 +521,7 @@ describe('reports', () => {
     const preview = screen.getByRole('article', { name: 'Report preview' });
     expect(within(preview).getByRole('heading', { level: 2 }).textContent).toBe('Weekly report');
     expect(within(preview).getByText('Short week: public holiday on Friday.')).toBeDefined();
-    expect(tagsIn(preview)).toEqual(['success:Merged']);
+    expect(tagsIn(preview)).toEqual(['success:Done', 'danger:Fixed 4 days late', 'danger:Blocked', 'danger:3 days overdue']);
     // D-19: sections are tables.
     expect(within(preview).getAllByRole('table').length).toBeGreaterThan(0);
     expect(within(preview).getByRole('cell', { name: 'Ali, Grace' })).toBeDefined();

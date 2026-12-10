@@ -185,51 +185,31 @@ Colours are semantic and identical in the UI and in PDF exports. Colour is never
 
 ## 7. Reports
 
+A report answers four questions about one period: what was finished, what is moving, what is stuck, and what is late. Each thing appears once, in plain lines, by area. The full story of each piece of work stays in the Log.
+
 ### 7.1 Common rules
 - **R-01** Each report covers exactly one project and one period.
 - **R-02** The preview, the PDF and the Markdown are produced from **the same report model**. They must never differ in content.
 - **R-03** Header: project name · report type · period (e.g. "Week of 9–13 Nov 2026") · "Prepared by {author name}" · generated date.
 - **R-04** The optional **report note** appears directly under the header.
-- **R-05** Areas appear in the project's area order. Entries with no area go in a final "General" section.
-- **R-06** Inside an area, PR groups appear first (ordered by PR number), then entries without a PR (ordered by date, then creation time).
-- **R-07** PR groups show `#{number} {title}` and the PR state with its colour.
+- **R-05** Inside **Done**, areas appear in the project's area order; things with no area go in a final "General" group.
+- **R-06** **Done** lists each thing finished in the period once: plan items finished, issues resolved, and logged work linked to neither. A plan item that worked on an issue resolved in the period is shown once, as that issue. Each line says what was done (the issue's fix, or the finishing log entry's text), its date (weekly and monthly), its pull requests, its status and its people.
+- **R-07** Pull requests are named with their repository (`nestly_server#157`), on the work they carried. Reports do not list pull requests as their own lines.
 - **R-08** Sections with no content are omitted, never shown empty. A report with no content at all still exports, with "No work recorded for this period."
-- **R-09** People are shown by name after each item (e.g. "— Ali, Grace").
-- **R-10** Status colours follow section 5 and always include the text label.
+- **R-09** People are shown by name on each line; **Per person** counts, for each person, what they finished, have in progress, are blocked on and are late with.
+- **R-10** Status colours follow section 5 and always include the text label. A line carries one status: Done, Fixed (green, or red with how late), or how overdue. Priority (High, Urgent) has its own column.
+- **R-11** Sections, in order: **Summary** · **Done** · (monthly: **Week by week**) · **In progress** · **Blocked** · **Overdue** · **Releases** · **Per person**. Each unfinished thing appears in one of the three: Blocked if blocked, else Overdue if late, else In progress. A plan item stands for the issue it works on.
+- **R-12** Daily and weekly reports name the five most overdue things and give the total in the section title; the monthly report names them all.
+- **R-13** **Summary** shows the key numbers: Done, In progress, Blocked, Overdue, PRs merged, and Releases when there were any.
 
 ### 7.2 Daily report
-1. Header and report note.
-2. **Work done** — by area → PR → every entry.
-3. **Releases** released that day.
-4. **Issues** resolved that day (with on-time / late state) and issues that became overdue that day.
-5. **Plan vs. actual** for that day's plan: done · not done (red) · unplanned work (entries not linked to any plan item).
+The common sections for one day. Done has no date column.
 
 ### 7.3 Weekly report
-Period: Monday–Friday. Saturday/Sunday are included **only if they have entries**, and labelled as weekend work.
-
-1. Header and report note.
-2. **Summary line** — counts: entries, PRs touched, PRs merged, releases, issues resolved.
-3. **Work done** — by area → **one line per PR** (title, state, number of entries) → entries without a PR listed individually.
-4. **Releases** in the week.
-5. **Issues** — resolved (on time / late), still open and overdue.
-6. **Per developer** — for each person: entries count, issues resolved on time vs. late, open overdue items.
-7. **Plan vs. actual** for the week plan and its day plans: done, not done, carried over during the week (with count), unplanned work.
+The common sections for Monday–Friday. Saturday and Sunday work is included when it was logged (BR-18).
 
 ### 7.4 Monthly report
-The monthly report is the record of the month: it leaves nothing out.
-
-1. Header and report note.
-2. **Summary line** — as weekly, for the month, plus: days with work logged, issues opened, issues still open at the end, plan items completed.
-3. **Work done** — by area → each PR (state, number of entries, everyone who worked on it) with **every entry under it, dated** → entries without a PR, dated.
-4. **Week by week** — one line per calendar week of the month: entries, PRs, releases, issues resolved, and who logged work.
-5. **Releases** in the month with their linked PRs.
-6. **Merged PRs** per area (title and number only).
-7. **Completed plan items** from week and month plans.
-8. **Issues** — opened in the month (with how each stood at the end), resolved on time vs. late, still open and overdue, still open.
-9. **Per developer** — as weekly, for the month.
-10. **Plan vs. actual** for the month plan.
-
-In every report, an entry line names the issues and plan items it is linked to (BR-17), an issue line gives its assigned date, deadline, resolved date and the PR that resolved it (BR-30), and a plan item that was not done says so if it is blocked or in progress. Per developer also counts plan items completed.
+The common sections for the calendar month, plus **Week by week**: for each week of the month up to today, how many things were done, how many pull requests merged, and who did them.
 
 ### 7.5 Export formats
 - **Markdown:** CommonMark. Colours appear as text labels only, e.g. `**[Merged]**`.

@@ -28,7 +28,7 @@ describe('report loading', () => {
   it.each([
     ['daily', '2026-11-10', 9],
     ['weekly', '2026-11-09', 9],
-    ['monthly', '2026-11-01', 10],
+    ['monthly', '2026-11-01', 9],
   ] as const)('NF-02: a %s report loads in a fixed number of queries', async (kind, start, expected) => {
     const small = await aProject(testDb());
     const large = await aProject(testDb());
@@ -52,23 +52,18 @@ describe('report loading', () => {
     expect(weekly?.entries.map((e) => e.description)).toEqual(['Sunday fix']);
   });
 
-  it('BR-15: loads the week plan, its day plans and moves out of them', async () => {
+  it('R-11: loads the week plan and its day plans, not the next week', async () => {
     const project = await aProject(testDb());
     const week = await aPlan(testDb(), project.id, { horizon: 'week', periodStart: '2026-11-09' });
     const tuesday = await aPlan(testDb(), project.id, { horizon: 'day', periodStart: '2026-11-10' });
     const nextMonday = await aPlan(testDb(), project.id, { horizon: 'day', periodStart: '2026-11-16' });
     await aPlanItem(testDb(), week, { title: 'week item', dueDate: '2026-11-13' });
     await aPlanItem(testDb(), tuesday, { title: 'day item' });
-    const moved = await aPlanItem(testDb(), nextMonday, { title: 'moved item' });
-    await testDb()
-      .insertInto('planItemMoves')
-      .values({ planItemId: moved.id, fromPlanId: tuesday.id, toPlanId: nextMonday.id, fromDue: '2026-11-10', toDue: '2026-11-16' })
-      .execute();
+    await aPlanItem(testDb(), nextMonday, { title: 'next week item' });
 
     const data = await loadReportData(testDb(), { projectId: project.id, kind: 'weekly', start: d('2026-11-09'), today, author: 'K' });
 
     expect(data?.planItems.map((i) => i.title).sort()).toEqual(['day item', 'week item']);
-    expect(data?.moves).toEqual([{ title: 'moved item', fromDue: '2026-11-10', toDue: '2026-11-16' }]);
   });
 
   it('BR-49: a daily report counts the week and month items due that day; a weekly one the month items due that week', async () => {
@@ -88,21 +83,23 @@ describe('report loading', () => {
     expect(weekly?.planItems.map((i) => i.title).sort()).toEqual(['day item', 'month goal Tuesday', 'week goal Friday', 'week goal Tuesday']);
   });
 
-  it('§7.4: a monthly report also loads issues opened in the month and every issue still open, with the PR that resolved one', async () => {
+  it('R-06: loads plan items finished in the period from any plan, with their area and issue, and the PR that resolved an issue', async () => {
     const project = await aProject(testDb());
+    const area = await anArea(testDb(), project.id, { name: 'Backend' });
     const pr = await aPullRequest(testDb(), project.id, { number: 12, title: 'Add login', state: 'merged' });
-    await anIssue(testDb(), project.id, { title: 'opened and fixed', assignedOn: '2026-11-09', deadline: '2026-11-13', status: 'resolved', resolvedOn: '2026-11-12', resolvedByPrId: pr.id });
-    await anIssue(testDb(), project.id, { title: 'opened, still open', assignedOn: '2026-11-18', deadline: '2026-12-15' });
-    await anIssue(testDb(), project.id, { title: 'older, still open', assignedOn: '2026-10-01', deadline: '2026-12-20' });
-    await anIssue(testDb(), project.id, { title: 'older, fixed earlier', assignedOn: '2026-10-01', deadline: '2026-10-09', status: 'resolved', resolvedOn: '2026-10-08' });
+    const fixed = await anIssue(testDb(), project.id, { title: 'fixed', areaId: area.id, assignedOn: '2026-11-09', deadline: '2026-11-13', status: 'resolved', resolvedOn: '2026-11-12', resolvedByPrId: pr.id });
+    await anIssue(testDb(), project.id, { title: 'open, not late', assignedOn: '2026-11-18', deadline: '2026-12-15' });
+    const lastMonth = await aPlan(testDb(), project.id, { horizon: 'month', periodStart: '2026-10-01' });
+    await aPlanItem(testDb(), lastMonth, { title: 'old goal finished now', dueDate: '2026-10-30', areaId: area.id, issueId: fixed.id, status: 'done', completedOn: '2026-11-12' });
+    await aPlanItem(testDb(), lastMonth, { title: 'finished last month', dueDate: '2026-10-30', status: 'done', completedOn: '2026-10-29' });
 
-    const monthly = await loadReportData(testDb(), { projectId: project.id, kind: 'monthly', start: d('2026-11-01'), today: d('2026-12-01'), author: 'K' });
     const weekly = await loadReportData(testDb(), { projectId: project.id, kind: 'weekly', start: d('2026-11-09'), today: d('2026-12-01'), author: 'K' });
 
-    expect(monthly?.issues.map((issue) => issue.title).sort()).toEqual(['older, still open', 'opened and fixed', 'opened, still open']);
-    expect(monthly?.issues.find((issue) => issue.title === 'opened and fixed')).toMatchObject({ assignedOn: '2026-11-09', resolvedByNumber: 12, resolvedByTitle: 'Add login' });
-    // The weekly report keeps to §7.3: resolved in the week, or open and overdue.
-    expect(weekly?.issues.map((issue) => issue.title)).toEqual(['opened and fixed']);
+    expect(weekly?.issues.map((issue) => issue.title)).toEqual(['fixed']);
+    expect(weekly?.issues[0]).toMatchObject({ areaId: area.id, resolvedByNumber: 12, resolvedByTitle: 'Add login' });
+    expect(weekly?.completedItems.map((item) => ({ title: item.title, areaId: item.areaId, issueId: item.issueId }))).toEqual([
+      { title: 'old goal finished now', areaId: area.id, issueId: fixed.id },
+    ]);
   });
 
   it('R-01: never includes another project’s data, and returns null for unknown projects', async () => {

@@ -20,14 +20,16 @@ export type ReportPlanItemRow = {
   readonly dueDate: IsoDate;
   readonly completedOn: IsoDate | null;
   readonly horizon: PlanHorizon;
+  readonly areaId: string | null;
+  /** BR-12: the issue it works on, if any. */
+  readonly issueId: string | null;
   readonly assignees: readonly NamedRef[];
 };
-
-export type ReportMoveRow = { readonly title: string; readonly fromDue: IsoDate; readonly toDue: IsoDate };
 
 export type ReportIssueRow = {
   readonly id: string;
   readonly title: string;
+  readonly areaId: string | null;
   readonly priority: IssuePriority;
   readonly assignedOn: IsoDate;
   readonly deadline: IsoDate;
@@ -51,7 +53,7 @@ export async function selectReportPlanItems(db: Db, projectId: string, query: It
   return await db
     .selectFrom('planItems as pi')
     .innerJoin('plans as p', 'p.id', 'pi.planId')
-    .select(['pi.id', 'pi.title', 'pi.status', 'pi.dueDate', 'pi.completedOn', 'p.horizon'])
+    .select(['pi.id', 'pi.title', 'pi.status', 'pi.dueDate', 'pi.completedOn', 'p.horizon', 'pi.areaId', 'pi.issueId'])
     .select((eb) =>
       jsonArrayFrom(
         eb
@@ -105,42 +107,15 @@ export async function selectReportPlanItems(db: Db, projectId: string, query: It
     .execute();
 }
 
-/** BR-15 history: every move out of the plans in scope. */
-export async function selectReportMoves(db: Db, projectId: string, scopes: readonly PlanScope[]): Promise<readonly ReportMoveRow[]> {
-  return await db
-    .selectFrom('planItemMoves as m')
-    .innerJoin('plans as p', 'p.id', 'm.fromPlanId')
-    .innerJoin('planItems as pi', 'pi.id', 'm.planItemId')
-    .select(['pi.title', 'm.fromDue', 'm.toDue'])
-    .where('p.projectId', '=', projectId)
-    .where((eb) =>
-      eb.or(
-        scopes.map((scope) =>
-          eb.and([
-            eb('p.horizon', '=', scope.horizon),
-            eb('p.periodStart', '>=', scope.from),
-            eb('p.periodStart', '<=', scope.to),
-            ...(scope.due === undefined ? [] : [eb('m.fromDue', '>=', scope.due.from), eb('m.fromDue', '<=', scope.due.to)]),
-          ]),
-        ),
-      ),
-    )
-    .orderBy('m.fromDue')
-    .orderBy('m.movedAt')
-    .execute();
-}
-
 /**
  * Issues a report can mention, in ONE query: resolved within the range, or still open at
- * `asOf` with a deadline before the overdue cutoff. With `everything` (the monthly report,
- * §7.4) also every issue assigned within the range and every issue still open at `asOf`.
+ * `asOf` with a deadline before the overdue cutoff.
  */
 export async function selectReportIssues(
   db: Db,
   projectId: string,
   range: { readonly from: IsoDate; readonly to: IsoDate },
   overdue: { readonly deadlineBefore: IsoDate; readonly asOf: IsoDate },
-  everything = false,
 ): Promise<readonly ReportIssueRow[]> {
   return await db
     .selectFrom('issues as i')
@@ -160,7 +135,7 @@ export async function selectReportIssues(
       (join) => join.onTrue(),
     )
     .select([
-      'i.id', 'i.title', 'i.priority', 'i.assignedOn', 'i.deadline', 'i.resolvedOn', 'pr.number as resolvedByNumber', 'pr.title as resolvedByTitle',
+      'i.id', 'i.title', 'i.areaId', 'i.priority', 'i.assignedOn', 'i.deadline', 'i.resolvedOn', 'pr.number as resolvedByNumber', 'pr.title as resolvedByTitle',
       'closing.cause', 'closing.fix',
     ])
     .select((eb) =>
@@ -181,12 +156,6 @@ export async function selectReportIssues(
         // the partial index issues_open_deadline_idx.
         eb.and([eb('i.status', '<>', 'resolved'), eb('i.deadline', '<', overdue.deadlineBefore)]),
         eb.and([eb('i.resolvedOn', '>', overdue.asOf), eb('i.deadline', '<', overdue.deadlineBefore)]),
-        ...(everything
-          ? [
-              eb.and([eb('i.assignedOn', '>=', range.from), eb('i.assignedOn', '<=', range.to)]),
-              eb.and([eb('i.assignedOn', '<=', overdue.asOf), eb.or([eb('i.status', '<>', 'resolved'), eb('i.resolvedOn', '>', overdue.asOf)])]),
-            ]
-          : []),
       ]),
     )
     .orderBy('i.deadline')

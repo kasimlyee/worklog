@@ -28,6 +28,11 @@ type EntryOptions = {
   /** BR-46: more pull requests the same work went into. */
   readonly morePrs?: readonly PrOption[];
   readonly planItemIds?: readonly string[];
+  /** Plan items this entry finishes (BR-45). */
+  readonly finishes?: readonly string[];
+  /** Issues this entry worked on; `fixes` ticks "This fixes it" (BR-44). */
+  readonly issueIds?: readonly string[];
+  readonly fixes?: readonly string[];
   readonly createdAt?: string;
 };
 
@@ -43,8 +48,19 @@ export function entry(description: string, options: EntryOptions = {}): EntryRow
     areaId: options.area?.id ?? null,
     areaName: null,
     pullRequests: prs.map((pr) => ({ id: pr.id, owner: 'acme', repo: pr.repo ?? 'app', number: pr.number, title: pr.title, state: pr.state })),
-    planItems: (options.planItemIds ?? []).map((id) => ({ id, title: `Plan item ${id}`, completes: false })),
-    issues: [],
+    planItems: [...new Set([...(options.planItemIds ?? []), ...(options.finishes ?? [])])].map((id) => ({
+      id,
+      title: `Plan item ${id}`,
+      completes: (options.finishes ?? []).includes(id),
+    })),
+    issues: [...new Set([...(options.issueIds ?? []), ...(options.fixes ?? [])])].map((id) => ({
+      id,
+      title: `Issue ${id}`,
+      summary: '',
+      cause: '',
+      fix: '',
+      resolves: (options.fixes ?? []).includes(id),
+    })),
     people: options.people ?? [person('Grace')],
   };
 }
@@ -61,11 +77,12 @@ export function issue(
   resolvedOn: string | null = null,
   assignees = [person('Grace')],
   priority: ReportIssueRow['priority'] = 'medium',
-  extra: { readonly assignedOn?: string; readonly resolvedBy?: PrFixture; readonly cause?: string; readonly fix?: string } = {},
+  extra: { readonly assignedOn?: string; readonly resolvedBy?: PrFixture; readonly cause?: string; readonly fix?: string; readonly area?: { readonly id: string } | null } = {},
 ): ReportIssueRow {
   return {
     id: nextId(),
     title,
+    areaId: extra.area?.id ?? null,
     priority,
     // Assigned before the fixture periods unless a test says otherwise.
     assignedOn: isoDate(extra.assignedOn ?? '2026-10-01'),
@@ -81,16 +98,26 @@ export function issue(
 
 export function planItem(
   title: string,
-  options: { readonly due?: string; readonly completedOn?: string | null; readonly horizon?: 'day' | 'week' | 'month'; readonly assignees?: readonly NamedRef[] } = {},
+  options: {
+    readonly due?: string;
+    readonly completedOn?: string | null;
+    readonly horizon?: 'day' | 'week' | 'month';
+    readonly assignees?: readonly NamedRef[];
+    readonly status?: 'planned' | 'in_progress' | 'blocked';
+    readonly area?: { readonly id: string } | null;
+    readonly issueId?: string | null;
+  } = {},
 ): ReportPlanItemRow {
   const completedOn = options.completedOn ?? null;
   return {
     id: nextId(),
     title,
-    status: completedOn === null ? 'planned' : 'done',
+    status: completedOn === null ? (options.status ?? 'planned') : 'done',
     dueDate: isoDate(options.due ?? '2026-11-10'),
     completedOn: completedOn === null ? null : isoDate(completedOn),
     horizon: options.horizon ?? 'day',
+    areaId: options.area?.id ?? null,
+    issueId: options.issueId ?? null,
     assignees: options.assignees ?? [person('Ali')],
   };
 }
@@ -122,7 +149,6 @@ export function reportData(overrides: Partial<ReportData> & Pick<ReportData, 'ki
     releases: [],
     issues: [],
     planItems: [],
-    moves: [],
     overdueItems: [],
     completedItems: [],
     ...overrides,

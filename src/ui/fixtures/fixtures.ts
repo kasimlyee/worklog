@@ -438,6 +438,91 @@ export const noteValues: NoteFormValues = {
   links: [{ label: 'Runbook', url: 'https://docs.example.com/runbook' }],
 };
 
+type ReportLineFixture = ReportModelVM['sections'][number]['groups'][number]['lines'][number];
+type ReportColumnsFixture = ReportModelVM['sections'][number]['groups'][number]['columns'];
+
+const reportLine = (
+  text: string,
+  detail: string | null = null,
+  people: readonly string[] = [],
+  tags: ReportLineFixture['tags'] = [],
+  cells: ReportLineFixture['cells'] = [],
+): ReportLineFixture => ({ text, tags, detail, people, children: [], cells });
+
+const cellsOf = (values: Record<string, string>) => Object.entries(values).map(([label, text]) => ({ label, text }));
+const doneTag = { tone: 'success', label: 'Done' } as const;
+
+const doneColumns: ReportColumnsFixture = [
+  { label: 'Work', from: 'text', withDetail: true },
+  { label: 'Date', from: { cell: 'Date' } },
+  { label: 'Pull requests', from: { cell: 'Pull requests' } },
+  { label: 'Status', from: 'tags' },
+  { label: 'People', from: 'people' },
+];
+const openColumns: ReportColumnsFixture = [
+  { label: 'Work', from: 'text', withDetail: true },
+  { label: 'Area', from: { cell: 'Area' } },
+  { label: 'Due', from: { cell: 'Due' } },
+  { label: 'Priority', from: { cell: 'Priority' } },
+  { label: 'Status', from: 'tags' },
+  { label: 'People', from: 'people' },
+];
+const personColumns: ReportColumnsFixture = [
+  { label: 'Person', from: 'text' },
+  { label: 'Done', from: { cell: 'Done' } },
+  { label: 'In progress', from: { cell: 'In progress' } },
+  { label: 'Blocked', from: { cell: 'Blocked' } },
+  { label: 'Overdue', from: { cell: 'Overdue' } },
+];
+
+const doneSection = {
+  title: 'Done',
+  summary: [],
+  groups: [
+    {
+      title: 'Frontend',
+      columns: doneColumns,
+      lines: [reportLine('Add login', 'Wired the login form to the session API', ['Ali', 'Grace'], [doneTag], cellsOf({ Date: 'Tue 10 Nov', 'Pull requests': 'app#12' }))],
+    },
+    {
+      title: 'General',
+      columns: doneColumns,
+      lines: [
+        reportLine('Crash on save', 'Saving retried the old request; now it waits for the first one', ['Wanjiru'], [{ tone: 'danger', label: 'Fixed 4 days late' }], cellsOf({ Date: 'Thu 12 Nov', 'Pull requests': 'app#14' })),
+      ],
+    },
+  ],
+};
+
+const openSections = [
+  {
+    title: 'Blocked',
+    summary: [],
+    groups: [{ title: null, columns: openColumns, lines: [reportLine('Payment retries', null, ['Ali'], [{ tone: 'danger', label: 'Blocked' }], cellsOf({ Area: 'Backend', Due: 'Fri 13 Nov', Priority: 'High' }))] }],
+  },
+  {
+    title: 'Overdue',
+    summary: [],
+    groups: [{ title: null, columns: openColumns, lines: [reportLine('Migrate billing tables', null, ['Wanjiru'], [{ tone: 'danger', label: '3 days overdue' }], cellsOf({ Area: 'Backend', Due: 'Tue 10 Nov', Priority: '' }))] }],
+  },
+];
+
+const personSection = {
+  title: 'Per person',
+  summary: [],
+  groups: [
+    {
+      title: null,
+      columns: personColumns,
+      lines: [
+        reportLine('Ali', null, [], [], cellsOf({ Done: '1', 'In progress': '0', Blocked: '1', Overdue: '0' })),
+        reportLine('Grace', null, [], [], cellsOf({ Done: '1', 'In progress': '0', Blocked: '0', Overdue: '0' })),
+        reportLine('Wanjiru', null, [], [], cellsOf({ Done: '1', 'In progress': '0', Blocked: '0', Overdue: '1' })),
+      ],
+    },
+  ],
+};
+
 export const reportModel: ReportModelVM = {
   projectName: 'Atlas',
   typeLabel: 'Weekly report',
@@ -449,25 +534,17 @@ export const reportModel: ReportModelVM = {
     {
       title: 'Summary',
       summary: [
-        { label: 'Entries', value: 4 },
-        { label: 'PRs touched', value: 2 },
+        { label: 'Done', value: 2 },
+        { label: 'In progress', value: 0 },
+        { label: 'Blocked', value: 1 },
+        { label: 'Overdue', value: 1 },
+        { label: 'PRs merged', value: 2 },
       ],
       groups: [],
     },
-    {
-      title: 'Work done',
-      summary: [],
-      groups: [
-        {
-          title: 'Frontend',
-          lines: [{ text: '#12 Add login', tags: [statuses.merged], detail: '2 entries', people: ['Ali', 'Grace'], children: [] }],
-        },
-        {
-          title: 'General',
-          lines: [{ text: 'Hotfix on Saturday', tags: [], detail: 'Sat 14 Nov · weekend work', people: ['Wanjiru'], children: [] }],
-        },
-      ],
-    },
+    doneSection,
+    ...openSections,
+    personSection,
   ],
 };
 
@@ -482,15 +559,7 @@ export const reports: ReportsVM = {
   model: reportModel,
 };
 
-const reportLine = (text: string, detail: string | null = null, people: readonly string[] = [], tags: ReportModelVM['sections'][number]['groups'][number]['lines'][number]['tags'] = []) => ({
-  text,
-  tags,
-  detail,
-  people,
-  children: [],
-});
-
-/** A month in full (product spec §7.4): every entry, week by week, and each issue's story. */
+/** A month (product spec §7.4): the weekly sections plus week by week. */
 export const monthlyReports: ReportsVM = {
   ...reports,
   kind: 'monthly',
@@ -505,80 +574,43 @@ export const monthlyReports: ReportsVM = {
       {
         title: 'Summary',
         summary: [
-          { label: 'Entries', value: 4 },
-          { label: 'Days with work logged', value: 4 },
-          { label: 'PRs touched', value: 1 },
-          { label: 'PRs merged', value: 1 },
+          { label: 'Done', value: 2 },
+          { label: 'In progress', value: 0 },
+          { label: 'Blocked', value: 1 },
+          { label: 'Overdue', value: 1 },
+          { label: 'PRs merged', value: 2 },
           { label: 'Releases', value: 1 },
-          { label: 'Issues opened', value: 2 },
-          { label: 'Issues resolved', value: 1 },
-          { label: 'Issues still open', value: 1 },
-          { label: 'Plan items completed', value: 1 },
         ],
         groups: [],
       },
-      {
-        title: 'Work done',
-        summary: [],
-        groups: [
-          {
-            title: 'Frontend',
-            lines: [
-              {
-                ...reportLine('#12 Add login', '2 entries', ['Ali', 'Grace'], [statuses.merged]),
-                children: [
-                  reportLine('Wired the login form to the session API', 'Tue 10 Nov · Plan: Ship login', ['Ali', 'Grace']),
-                  reportLine('Review fixes and tests', 'Thu 12 Nov', ['Grace']),
-                ],
-              },
-            ],
-          },
-          {
-            title: 'General',
-            lines: [
-              reportLine('Hotfix for the payment webhook', 'Sun 8 Nov · weekend work · Issue: Crash on save', ['Wanjiru']),
-              reportLine('Server upgrade', 'Mon 23 Nov', ['Ali']),
-            ],
-          },
-        ],
-      },
+      doneSection,
       {
         title: 'Week by week',
         summary: [],
         groups: [
           {
             title: null,
+            columns: [
+              { label: 'Week', from: 'text' },
+              { label: 'Done', from: { cell: 'Done' } },
+              { label: 'PRs merged', from: { cell: 'PRs merged' } },
+              { label: 'People', from: 'people' },
+            ],
             lines: [
-              reportLine('1 Nov 2026', 'Nothing logged'),
-              reportLine('2–8 Nov 2026', '1 entry', ['Wanjiru']),
-              reportLine('9–15 Nov 2026', '2 entries · 1 PR · 1 release · 1 issue resolved', ['Ali', 'Grace']),
-              reportLine('16–22 Nov 2026', 'Nothing logged'),
-              reportLine('23–29 Nov 2026', '1 entry', ['Ali']),
-              reportLine('30 Nov 2026', 'Nothing logged'),
+              reportLine('2–8 Nov', null, [], [], cellsOf({ Done: '0', 'PRs merged': '0' })),
+              reportLine('9–15 Nov', null, ['Ali', 'Grace', 'Wanjiru'], [], cellsOf({ Done: '2', 'PRs merged': '2' })),
+              reportLine('16–22 Nov', null, [], [], cellsOf({ Done: '0', 'PRs merged': '0' })),
             ],
           },
         ],
       },
+      ...openSections,
       {
-        title: 'Issues',
+        title: 'Releases',
         summary: [],
-        groups: [
-          {
-            title: 'Opened',
-            lines: [
-              reportLine('Crash on save', 'Assigned Mon 2 Nov · deadline Fri 6 Nov · resolved Thu 12 Nov · by #12 Add login', ['Grace'], [
-                { tone: 'danger', label: 'Urgent' },
-                { tone: 'danger', label: 'Resolved 4 days late' },
-              ]),
-              reportLine('Slow dashboard query', 'Assigned Mon 9 Nov · deadline Fri 11 Dec', ['Ali', 'Wanjiru'], [{ tone: 'warning', label: 'High' }, statuses.open]),
-            ],
-          },
-          {
-            title: 'Still open',
-            lines: [reportLine('Slow dashboard query', 'Assigned Mon 9 Nov · deadline Fri 11 Dec', ['Ali', 'Wanjiru'], [{ tone: 'warning', label: 'High' }, statuses.open])],
-          },
-        ],
+        groups: [{ title: null, lines: [reportLine('1.4.0', '12 Nov 2026 · app#12', [], [{ tone: 'success', label: 'Released' }])] }],
       },
+      personSection,
     ],
   },
 };

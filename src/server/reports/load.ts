@@ -9,8 +9,7 @@ import { selectReportNote } from '#src/server/repositories/notes.ts';
 import { selectAreas, selectProject } from '#src/server/repositories/projects.ts';
 import { selectReleases, type ReleaseRow } from '#src/server/repositories/releases.ts';
 import {
-  selectReportIssues, selectReportMoves, selectReportPlanItems, type PlanScope, type ReportIssueRow, type ReportMoveRow,
-  type ReportPlanItemRow,
+  selectReportIssues, selectReportPlanItems, type PlanScope, type ReportIssueRow, type ReportPlanItemRow,
 } from '#src/server/repositories/reports.ts';
 
 export type ReportData = {
@@ -26,9 +25,10 @@ export type ReportData = {
   readonly entries: readonly EntryRow[];
   readonly releases: readonly ReleaseRow[];
   readonly issues: readonly ReportIssueRow[];
+  /** Items of the period's plans: what is in progress or blocked. */
   readonly planItems: readonly ReportPlanItemRow[];
-  readonly moves: readonly ReportMoveRow[];
   readonly overdueItems: readonly ReportPlanItemRow[];
+  /** Finished in the period, from any plan. */
   readonly completedItems: readonly ReportPlanItemRow[];
 };
 
@@ -64,7 +64,7 @@ function planScopes(kind: ReportKind, start: IsoDate): readonly PlanScope[] {
 }
 
 /**
- * NF-02: a fixed number of queries for each kind (9, or 10 for monthly), whatever the
+ * NF-02: a fixed number of queries (9) for every kind, whatever the
  * data volume. Returns null for an unknown project.
  */
 export async function loadReportData(db: Db, request: ReportRequestData): Promise<ReportData | null> {
@@ -72,19 +72,16 @@ export async function loadReportData(db: Db, request: ReportRequestData): Promis
   const range = reportRange(kind, start);
   const asOf = range.to < today ? range.to : today;
   const scopes = planScopes(kind, start);
-  const [project, areas, entries, releases, issues, planItems, moves, overdueItems, note, completedItems] = await Promise.all([
+  const [project, areas, entries, releases, issues, planItems, overdueItems, note, completedItems] = await Promise.all([
     selectProject(db, projectId),
     selectAreas(db, projectId, true),
     selectEntries(db, projectId, { from: range.from, to: range.to, order: 'oldest' }),
     selectReleases(db, projectId, { releasedBetween: range }),
-    selectReportIssues(db, projectId, range, { deadlineBefore: overdueCutoff(asOf), asOf }, kind === 'monthly'),
+    selectReportIssues(db, projectId, range, { deadlineBefore: overdueCutoff(asOf), asOf }),
     selectReportPlanItems(db, projectId, { kind: 'in_plans', scopes }),
-    selectReportMoves(db, projectId, scopes),
     selectReportPlanItems(db, projectId, { kind: 'open_overdue', dueBefore: overdueCutoff(asOf), asOf }),
     selectReportNote(db, projectId, kind, start),
-    kind === 'monthly'
-      ? selectReportPlanItems(db, projectId, { kind: 'completed', from: range.from, to: range.to, horizons: ['week', 'month'] })
-      : Promise.resolve([]),
+    selectReportPlanItems(db, projectId, { kind: 'completed', from: range.from, to: range.to, horizons: ['day', 'week', 'month'] }),
   ]);
   if (project === undefined) {
     return null;
@@ -102,7 +99,6 @@ export async function loadReportData(db: Db, request: ReportRequestData): Promis
     releases,
     issues,
     planItems,
-    moves,
     overdueItems,
     completedItems,
   };

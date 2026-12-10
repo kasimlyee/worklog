@@ -52,32 +52,24 @@ function flatten(lines: readonly ReportLine[]): readonly ReportLine[] {
 }
 
 describe('report grouping properties', () => {
-  it('R-05, R-06: every entry of the day appears exactly once in the daily report', () => {
+  it('R-06: every piece of work of the day appears exactly once in the daily report', () => {
     fc.assert(
       fc.property(anyEntries, (rows) => {
         const entries = entriesFrom(rows, 10);
         const model = buildReportModel(reportData({ kind: 'daily', entries }), d('2026-11-20'));
-        const lines = model.sections.find((s) => s.title === 'Work done')?.groups.flatMap((g) => g.lines) ?? [];
-        // Daily: a PR line holds its entries as children; any other line is an entry itself.
-        const shown = lines.flatMap((line) => (line.tags.length > 0 ? line.children : [line])).map((line) => line.text);
-        expect([...shown].sort()).toEqual(entries.map((e) => e.description).sort());
+        const lines = model.sections.find((s) => s.title === 'Done')?.groups.flatMap((g) => g.lines) ?? [];
+        expect(lines).toHaveLength(entries.length);
       }),
     );
   });
 
-  it('R-05: areas keep the project order with General last; R-06: PR groups come first, by number', () => {
+  it('R-05: areas keep the project order with General last', () => {
     fc.assert(
       fc.property(anyEntries, (rows) => {
         const model = buildReportModel(reportData({ kind: 'weekly', entries: entriesFrom(rows) }), d('2026-11-20'));
-        const work = model.sections.find((s) => s.title === 'Work done');
-        const titles = work?.groups.map((g) => g.title) ?? [];
+        const titles = model.sections.find((s) => s.title === 'Done')?.groups.map((g) => g.title) ?? [];
         const order = ['Frontend', 'Backend', 'General'];
-        const areaOrderHolds = titles.every((title, index) => index === 0 || order.indexOf(title ?? '') > order.indexOf(titles[index - 1] ?? ''));
-        const prOrderHolds = (work?.groups ?? []).every((group) => {
-          const numbers = group.lines.map((line) => /^#(\d+) /.exec(line.text)?.[1]).map((n) => (n === undefined ? Infinity : Number(n)));
-          return numbers.every((n, i) => i === 0 || n >= (numbers[i - 1] ?? 0));
-        });
-        return areaOrderHolds && prOrderHolds;
+        return titles.every((title, index) => index === 0 || order.indexOf(title ?? '') > order.indexOf(titles[index - 1] ?? ''));
       }),
     );
   });

@@ -10,68 +10,49 @@ exports[`Markdown export > R-02: renders a full weekly report (snapshot) 1`] = `
 
 ## Summary
 
-| Entries | PRs touched | PRs merged | Releases | Issues resolved |
-| --- | --- | --- | --- | --- |
-| **3** | **1** | **1** | **1** | **1** |
+| Done | In progress | Blocked | Overdue | PRs merged | Releases |
+| --- | --- | --- | --- | --- | --- |
+| **5** | **1** | **0** | **0** | **1** | **1** |
 
-**Highlights**
-
-- Released 1.4.0
-- Resolved: Crash on save
-- Merged \\#12 Add login
-
-## Work done
+## Done
 
 ### Frontend
 
-| Work | Status | People |
-| --- | --- | --- |
-| \\#12 Add login _(2 entries)_ | **[Merged]** | Ali, Grace |
+| Work | Date | Pull requests | Status | People |
+| --- | --- | --- | --- | --- |
+| Styled errors | Tue 10 Nov | app\\#12 | **[Done]** | Grace |
+| Wired the login form | Tue 10 Nov | app\\#12 | **[Done]** | Ali, Grace |
 
 ### Backend
 
-| Work | People |
-| --- | --- |
-| Hotfix on Saturday _(Sat 14 Nov · weekend work)_ | Grace |
+| Work | Date | Status | People |
+| --- | --- | --- | --- |
+| Hotfix on Saturday | Sat 14 Nov | **[Done]** | Grace |
+
+### General
+
+| Work | Date | Status | People |
+| --- | --- | --- | --- |
+| Crash on save | Thu 12 Nov | **[Fixed 2 days late]** | Grace |
+| Ship login | Thu 12 Nov | **[Done]** | Ali |
+
+## In progress
+
+| Work | Area | Due | People |
+| --- | --- | --- | --- |
+| Write the docs | General | Fri 13 Nov | Ali |
 
 ## Releases
 
 | Release | Status |
 | --- | --- |
-| 1.4.0 _(12 Nov 2026)_ | **[Released]** |
-| ↳ \\#12 Add login | **[Merged]** |
+| 1.4.0 _(12 Nov 2026 · app\\#12)_ | **[Released]** |
 
-## Issues
+## Per person
 
-### Resolved
-
-| Issue | Deadline | Resolved | Status | Assignees |
+| Person | Done | In progress | Blocked | Overdue |
 | --- | --- | --- | --- | --- |
-| Crash on save | Tue 10 Nov | Thu 12 Nov | **[Resolved 2 days late]** | Grace |
-
-## Per developer
-
-| Person | Entries | Plan items done | Issues resolved | Open overdue | Status |
-| --- | --- | --- | --- | --- | --- |
-| Ali | 1 | 1 | 0 | 0 |  |
-| Grace | 3 | 0 | 1 | 0 | **[1 late]** |
-
-## Plan vs. actual
-
-Planned: **1** · Done: **1** · Not done: **0** · Carried over: **0** · Unplanned entries: **3**
-
-### Done
-
-| Plan item | Status | People |
-| --- | --- | --- |
-| Ship login _(Due Fri 13 Nov)_ | **[Done]** | Ali |
-
-### Unplanned work
-
-| Work | People |
-| --- | --- |
-| Wired the login form _(Tue 10 Nov)_ | Ali, Grace |
-| Styled errors _(Tue 10 Nov)_ | Grace |
-| Hotfix on Saturday _(Sat 14 Nov · weekend work)_ | Grace |
+| Ali | 2 | 1 | 0 | 0 |
+| Grace | 4 | 0 | 0 | 0 |
 "
 `;

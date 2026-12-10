@@ -49,7 +49,7 @@ describe('performance with 10,000 entries', () => {
     expect(request.start).toBe('2026-11-01');
 
     expect(await p95(10, () => buildReport(testDb(), projectId, request, { today, author: 'K' }))).toBeLessThan(500);
-    expect(await countQueries(() => loadReportData(testDb(), { projectId, ...request, today, author: 'K' }))).toBe(10);
+    expect(await countQueries(() => loadReportData(testDb(), { projectId, ...request, today, author: 'K' }))).toBe(9);
   });
 
   it('NF-03: a monthly PDF export renders in under 2 s', async () => {

@@ -2,20 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { isoDate as d } from '#src/server/domain/calendar.ts';
 import { areas, entry, issue, person, planItem, pr, release, reportData } from '#tests/fixtures/report-data.ts';
 import { buildReportModel } from './build.ts';
-import type { ReportModel, ReportSection } from './model.ts';
+import type { ReportLine, ReportModel, ReportSection } from './model.ts';
 
 const today = d('2026-11-20');
 
 function sectionOf(model: ReportModel, title: string): ReportSection {
-  const found = model.sections.find((s) => s.title === title);
+  const found = model.sections.find((s) => s.title.startsWith(title));
   if (found === undefined) {
     throw new Error(`No section "${title}" in ${model.sections.map((s) => s.title).join(', ')}`);
   }
   return found;
 }
 
-const texts = (s: ReportSection): readonly (readonly [string | null, readonly string[]])[] =>
-  s.groups.map((g) => [g.title, g.lines.map((l) => l.text)] as const);
+const titles = (model: ReportModel): readonly string[] => model.sections.map((s) => s.title);
+const lines = (s: ReportSection): readonly ReportLine[] => s.groups.flatMap((g) => g.lines);
+const texts = (s: ReportSection): readonly string[] => lines(s).map((l) => l.text);
+const cell = (l: ReportLine | undefined, label: string): string | undefined => l?.cells?.find((c) => c.label === label)?.text;
+const summary = (model: ReportModel): Readonly<Record<string, number>> =>
+  Object.fromEntries(sectionOf(model, 'Summary').summary.map((item) => [item.label, item.value]));
 
 describe('report header', () => {
   it('R-01: one project and one period', () => {
@@ -41,93 +45,215 @@ describe('report header', () => {
   });
 });
 
-describe('work done', () => {
-  it('R-05: areas in the project order, entries without an area last under General', () => {
+describe('done', () => {
+  it('R-05: areas in the project order, things without an area last under General', () => {
     const data = reportData({
       kind: 'daily',
       entries: [entry('general work', { area: null }), entry('api', { area: areas.backend }), entry('ui', { area: areas.frontend })],
     });
 
-    expect(texts(sectionOf(buildReportModel(data, today), 'Work done')).map(([title]) => title)).toEqual(['Frontend', 'Backend', 'General']);
+    expect(sectionOf(buildReportModel(data, today), 'Done').groups.map((g) => g.title)).toEqual(['Frontend', 'Backend', 'General']);
   });
 
-  it('R-06: PR groups first by number, then entries without a PR in date order', () => {
+  it('R-06: each finished thing once — issues fixed, plan items finished, and work tied to neither', () => {
+    const fixed = issue('Crash on save', '2026-11-13', '2026-11-11', [person('Grace')], 'medium', { fix: 'Saved in one transaction', area: areas.backend });
+    const forTheIssue = planItem('Fix the crash', { completedOn: '2026-11-11', issueId: fixed.id, area: areas.backend });
+    const shipped = planItem('Ship login', { completedOn: '2026-11-12', area: areas.backend });
     const data = reportData({
       kind: 'weekly',
+      issues: [fixed],
+      completedItems: [forTheIssue, shipped],
       entries: [
-        entry('loose Tue', { date: '2026-11-10', area: areas.backend }),
-        entry('pr 9 work', { pr: pr(9), area: areas.backend }),
-        entry('loose Mon', { date: '2026-11-09', area: areas.backend }),
-        entry('pr 3 work', { pr: pr(3), area: areas.backend }),
-      ].sort((a, b) => a.workDate.localeCompare(b.workDate)),
+        entry('Crash on save', { date: '2026-11-11', fixes: [fixed.id], finishes: [forTheIssue.id], area: areas.backend }),
+        entry('Ship login\nEmail sign-in with a session that survives a restart.', { date: '2026-11-12', finishes: [shipped.id], area: areas.backend }),
+        entry('Tidied the README', { date: '2026-11-13', area: areas.backend }),
+      ],
     });
 
-    expect(texts(sectionOf(buildReportModel(data, today), 'Work done'))).toEqual([['Backend', ['#3 PR 3', '#9 PR 9', 'loose Mon', 'loose Tue']]]);
-  });
+    const done = lines(sectionOf(buildReportModel(data, today), 'Done'));
 
-  it('BR-46: work that went into two PRs appears under each, and both count as touched', () => {
-    const data = reportData({
-      kind: 'weekly',
-      entries: [entry('login, front and back', { pr: pr(12, 'merged'), morePrs: [{ ...pr(40, 'open'), repo: 'api' }], area: areas.backend })],
-    });
-    const model = buildReportModel(data, today);
-
-    expect(texts(sectionOf(model, 'Work done'))).toEqual([['Backend', ['#12 PR 12', '#40 PR 40']]]);
-    expect(sectionOf(model, 'Summary').summary.find((item) => item.label === 'PRs touched')?.value).toBe(2);
-    expect(sectionOf(model, 'Summary').summary.find((item) => item.label === 'PRs merged')?.value).toBe(1);
-  });
-
-  it('R-07: PR groups show #number title with the PR state', () => {
-    const data = reportData({ kind: 'daily', entries: [entry('x', { pr: pr(12, 'merged', 'Fix login') })] });
-
-    const [prLine] = sectionOf(buildReportModel(data, today), 'Work done').groups[0]?.lines ?? [];
-
-    expect(prLine?.text).toBe('#12 Fix login');
-    expect(prLine?.tags).toEqual([{ tone: 'success', label: 'Merged' }]);
-  });
-
-  it('R-10: a closed, unmerged PR is red; an open one neutral — always with a text label', () => {
-    const data = reportData({ kind: 'daily', entries: [entry('a', { pr: pr(1, 'closed') }), entry('b', { pr: pr(2, 'open') })] });
-
-    const tags = sectionOf(buildReportModel(data, today), 'Work done').groups[0]?.lines.flatMap((l) => l.tags);
-
-    expect(tags).toEqual([{ tone: 'danger', label: 'Closed' }, { tone: 'neutral', label: 'Open' }]);
-  });
-
-  it('R-09: people are shown by name after each entry', () => {
-    const data = reportData({ kind: 'daily', entries: [entry('x', { people: [person('Ali'), person('Grace')] })] });
-
-    expect(sectionOf(buildReportModel(data, today), 'Work done').groups[0]?.lines[0]?.people).toEqual(['Ali', 'Grace']);
-  });
-
-  it('daily: every entry appears under its PR', () => {
-    const data = reportData({ kind: 'daily', entries: [entry('first', { pr: pr(4) }), entry('second', { pr: pr(4) })] });
-
-    const [prLine] = sectionOf(buildReportModel(data, today), 'Work done').groups[0]?.lines ?? [];
-
-    expect(prLine?.children.map((c) => c.text)).toEqual(['first', 'second']);
-  });
-
-  it('weekly: one line per PR with its entry count and everyone who worked on it', () => {
-    const data = reportData({
-      kind: 'weekly',
-      entries: [entry('a', { pr: pr(4), people: [person('Grace')] }), entry('b', { pr: pr(4), people: [person('Ali')] }), entry('c', { pr: pr(5) })],
-    });
-
-    const lines = sectionOf(buildReportModel(data, today), 'Work done').groups[0]?.lines;
-
-    expect(lines?.map((l) => [l.text, l.detail, l.people, l.children.length])).toEqual([
-      ['#4 PR 4', '2 entries', ['Ali', 'Grace'], 0],
-      ['#5 PR 5', '1 entry', ['Grace'], 0],
+    expect(done.map((l) => [l.text, l.detail])).toEqual([
+      ['Crash on save', 'Saved in one transaction'],
+      ['Ship login', 'Email sign-in with a session that survives a restart.'],
+      ['Tidied the README', null],
     ]);
   });
 
-  it('BR-18: weekly includes Saturday and Sunday entries, labelled as weekend work', () => {
+  it('R-06: a plan item finished in the period from an older plan still counts as done', () => {
+    const old = planItem('Old month goal', { due: '2026-10-30', completedOn: '2026-11-10', horizon: 'month' });
+    const data = reportData({ kind: 'weekly', completedItems: [old] });
+
+    expect(texts(sectionOf(buildReportModel(data, today), 'Done'))).toEqual(['Old month goal']);
+  });
+
+  it('R-07: pull requests are named with their repository on the work, never as their own lines', () => {
+    const shipped = planItem('Ship login', { completedOn: '2026-11-10' });
+    const data = reportData({
+      kind: 'weekly',
+      completedItems: [shipped],
+      entries: [
+        entry('Ship login', { finishes: [shipped.id], pr: { ...pr(33, 'merged'), repo: 'web' }, morePrs: [{ ...pr(33, 'merged'), id: 'pr-api-33', repo: 'api' }] }),
+      ],
+    });
+
+    const done = lines(sectionOf(buildReportModel(data, today), 'Done'));
+
+    expect(done.map((l) => l.text)).toEqual(['Ship login']);
+    expect(cell(done[0], 'Pull requests')).toBe('api#33, web#33');
+  });
+
+  it('BR-46: work that went into two pull requests lists both, and both count as merged', () => {
+    const data = reportData({
+      kind: 'weekly',
+      entries: [entry('login, front and back', { pr: pr(12, 'merged'), morePrs: [{ ...pr(40, 'merged'), repo: 'api' }] })],
+    });
+    const model = buildReportModel(data, today);
+
+    expect(cell(lines(sectionOf(model, 'Done'))[0], 'Pull requests')).toBe('api#40, app#12');
+    expect(summary(model)['PRs merged']).toBe(2);
+  });
+
+  it('BR-31: an issue fixed on time is green; a late fix is red and says how late', () => {
+    const data = reportData({
+      kind: 'weekly',
+      issues: [issue('on time', '2026-11-13', '2026-11-12'), issue('late', '2026-11-09', '2026-11-12')],
+    });
+
+    const tags = lines(sectionOf(buildReportModel(data, today), 'Done')).map((l) => [l.text, l.tags]);
+
+    expect(tags).toEqual([
+      ['late', [{ tone: 'danger', label: 'Fixed 3 days late' }]],
+      ['on time', [{ tone: 'success', label: 'Fixed' }]],
+    ]);
+  });
+
+  it('BR-18: weekly includes Saturday and Sunday work with its date', () => {
     const data = reportData({ kind: 'weekly', entries: [entry('hotfix', { date: '2026-11-14' }), entry('normal', { date: '2026-11-13' })] });
 
-    const lines = sectionOf(buildReportModel(data, today), 'Work done').groups[0]?.lines;
+    const done = lines(sectionOf(buildReportModel(data, today), 'Done'));
 
-    expect(lines?.map((l) => l.detail)).toEqual(['Sat 14 Nov · weekend work', 'Fri 13 Nov']);
+    expect(done.map((l) => [l.text, cell(l, 'Date')])).toEqual([['normal', 'Fri 13 Nov'], ['hotfix', 'Sat 14 Nov']]);
+  });
+
+  it('R-09: people are shown by name on each line', () => {
+    const data = reportData({ kind: 'daily', entries: [entry('x', { people: [person('Ali'), person('Grace')] })] });
+
+    expect(lines(sectionOf(buildReportModel(data, today), 'Done'))[0]?.people).toEqual(['Ali', 'Grace']);
+  });
+});
+
+describe('open work', () => {
+  it('R-11: each unfinished thing appears once — blocked, else overdue, else in progress', () => {
+    const lateIssue = issue('Late issue', '2026-11-02');
+    const data = reportData({
+      kind: 'weekly',
+      issues: [lateIssue, issue('Covered issue', '2026-11-02')],
+      planItems: [
+        planItem('Moving', { due: '2026-11-13', status: 'in_progress' }),
+        planItem('Stuck and late', { due: '2026-11-03', status: 'blocked' }),
+        planItem('Just planned', { due: '2026-11-13' }),
+      ],
+      overdueItems: [planItem('Late item', { due: '2026-11-04', status: 'in_progress' })],
+    });
+    const covering = planItem('Work on the covered issue', { due: '2026-11-13', status: 'in_progress', issueId: data.issues[1]?.id ?? null });
+    const model = buildReportModel({ ...data, planItems: [...data.planItems, covering] }, today);
+
+    expect(texts(sectionOf(model, 'In progress'))).toEqual(['Moving', 'Work on the covered issue']);
+    expect(texts(sectionOf(model, 'Blocked'))).toEqual(['Stuck and late']);
+    expect(texts(sectionOf(model, 'Overdue'))).toEqual(['Late issue', 'Late item']);
+  });
+
+  it('R-10: one status per line; priority has its own column', () => {
+    const data = reportData({ kind: 'weekly', issues: [issue('Urgent and late', '2026-11-02', null, [person('Grace')], 'urgent')] });
+
+    const [late] = lines(sectionOf(buildReportModel(data, today), 'Overdue'));
+
+    expect(late?.tags).toEqual([{ tone: 'danger', label: '13 days overdue' }]);
+    expect(cell(late, 'Priority')).toBe('Urgent');
+  });
+
+  it('R-12: daily and weekly name the five most overdue and give the total; monthly names all', () => {
+    const late = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((t, i) => issue(t, `2026-10-0${String(i + 1)}`));
+
+    const weekly = buildReportModel(reportData({ kind: 'weekly', issues: late }), today);
+    const monthly = buildReportModel(reportData({ kind: 'monthly', issues: late }), today);
+
+    expect(sectionOf(weekly, 'Overdue').title).toBe('Overdue (7, oldest 5 shown)');
+    expect(texts(sectionOf(weekly, 'Overdue'))).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(sectionOf(monthly, 'Overdue').title).toBe('Overdue');
+    expect(texts(sectionOf(monthly, 'Overdue'))).toHaveLength(7);
+  });
+});
+
+describe('sections', () => {
+  it('R-11: sections come in the order of the spec; the month adds week by week', () => {
+    const shipped = release('1.2.0', '2026-11-12', [pr(4, 'merged')]);
+    const everything = {
+      entries: [entry('work', { date: '2026-11-10' })],
+      releases: [shipped],
+      planItems: [planItem('moving', { due: '2026-11-30', status: 'in_progress' }), planItem('stuck', { due: '2026-11-30', status: 'blocked' })],
+      issues: [issue('late', '2026-11-02')],
+    } as const;
+
+    expect(titles(buildReportModel(reportData({ kind: 'weekly', ...everything }), today))).toEqual([
+      'Summary', 'Done', 'In progress', 'Blocked', 'Overdue', 'Releases', 'Per person',
+    ]);
+    expect(titles(buildReportModel(reportData({ kind: 'monthly', ...everything }), today))).toEqual([
+      'Summary', 'Done', 'Week by week', 'In progress', 'Blocked', 'Overdue', 'Releases', 'Per person',
+    ]);
+  });
+
+  it('R-13: the summary counts done, in progress, blocked, overdue and PRs merged; releases only when there were any', () => {
+    const data = reportData({
+      kind: 'weekly',
+      entries: [entry('a', { pr: pr(1, 'merged') }), entry('b', { pr: pr(2, 'open') })],
+      planItems: [planItem('moving', { due: '2026-11-13', status: 'in_progress' })],
+      issues: [issue('late', '2026-11-02')],
+    });
+
+    expect(summary(buildReportModel(data, today))).toEqual({ Done: 2, 'In progress': 1, Blocked: 0, Overdue: 1, 'PRs merged': 1 });
+    expect(summary(buildReportModel({ ...data, releases: [release('1.0.0', '2026-11-12')] }, today))['Releases']).toBe(1);
+  });
+
+  it('R-09: per person counts what each person finished, has in progress, is blocked on and is late with', () => {
+    const data = reportData({
+      kind: 'weekly',
+      entries: [entry('a', { people: [person('Ali')] }), entry('b', { people: [person('Ali'), person('Grace')] })],
+      planItems: [planItem('stuck', { due: '2026-11-13', status: 'blocked', assignees: [person('Grace')] })],
+      issues: [issue('late', '2026-11-02', null, [person('Grace')])],
+    });
+
+    const people = lines(sectionOf(buildReportModel(data, today), 'Per person'));
+
+    expect(people.map((l) => [l.text, ...['Done', 'In progress', 'Blocked', 'Overdue'].map((label) => cell(l, label))])).toEqual([
+      ['Ali', '2', '0', '0', '0'],
+      ['Grace', '1', '0', '1', '1'],
+    ]);
+  });
+
+  it('§7.4: week by week counts what was done and merged in each week up to today', () => {
+    const data = reportData({
+      kind: 'monthly',
+      asOf: d('2026-11-20'),
+      entries: [entry('a', { date: '2026-11-03', pr: pr(1, 'merged') }), entry('b', { date: '2026-11-17', people: [person('Ali')] })],
+    });
+
+    const weeks = lines(sectionOf(buildReportModel(data, today), 'Week by week'));
+
+    expect(weeks.map((l) => [l.text, cell(l, 'Done'), cell(l, 'PRs merged'), l.people])).toEqual([
+      ['1 Nov 2026', '0', '0', []],
+      ['2–8 Nov 2026', '1', '1', ['Grace']],
+      ['9–15 Nov 2026', '0', '0', []],
+      ['16–20 Nov 2026', '1', '0', ['Ali']],
+    ]);
+  });
+
+  it('§7.2: releases released in the period, with their pull requests', () => {
+    const data = reportData({ kind: 'daily', releases: [release('1.2.0', '2026-11-10', [pr(4, 'merged'), pr(7, 'merged')])] });
+
+    const [line] = lines(sectionOf(buildReportModel(data, today), 'Releases'));
+
+    expect([line?.text, line?.detail, line?.tags]).toEqual(['1.2.0', '10 Nov 2026 · app#4, app#7', [{ tone: 'success', label: 'Released' }]]);
   });
 });
 
@@ -135,318 +261,12 @@ describe('empty content', () => {
   it('R-08: sections with no content are omitted', () => {
     const data = reportData({ kind: 'weekly', entries: [entry('only work')] });
 
-    expect(buildReportModel(data, today).sections.map((s) => s.title)).toEqual(['Summary', 'Work done', 'Per developer', 'Plan vs. actual']);
+    expect(titles(buildReportModel(data, today))).toEqual(['Summary', 'Done', 'Per person']);
   });
 
   it('R-08: a report with no content at all has no sections', () => {
     for (const kind of ['daily', 'weekly', 'monthly'] as const) {
       expect(buildReportModel(reportData({ kind }), today).sections).toEqual([]);
     }
-  });
-});
-
-describe('daily sections', () => {
-  it('§7.2: releases released that day with their PRs', () => {
-    const data = reportData({ kind: 'daily', releases: [release('1.2.0', '2026-11-10', [pr(7, 'merged')])] });
-
-    const [releaseLine] = sectionOf(buildReportModel(data, today), 'Releases').groups[0]?.lines ?? [];
-
-    expect(releaseLine).toMatchObject({ text: '1.2.0', tags: [{ tone: 'success', label: 'Released' }], detail: '10 Nov 2026' });
-    expect(releaseLine?.children.map((c) => c.text)).toEqual(['#7 PR 7']);
-  });
-
-  it('BR-37: reports tag high and urgent issues, not medium or low', () => {
-    const data = reportData({
-      kind: 'daily',
-      issues: [
-        issue('urgent one', '2026-11-12', '2026-11-10', [person('Grace')], 'urgent'),
-        issue('high one', '2026-11-12', '2026-11-10', [person('Grace')], 'high'),
-        issue('low one', '2026-11-12', '2026-11-10', [person('Grace')], 'low'),
-      ],
-    });
-
-    const lines = sectionOf(buildReportModel(data, today), 'Issues').groups[0]?.lines ?? [];
-
-    expect(lines.map((l) => l.tags.map((t) => `${t.tone}:${t.label}`))).toEqual([
-      ['danger:Urgent', 'success:Resolved on time'],
-      ['warning:High', 'success:Resolved on time'],
-      ['success:Resolved on time'],
-    ]);
-  });
-
-  it('BR-31: issues resolved that day show on time or late; those that became overdue that day show red', () => {
-    const data = reportData({
-      kind: 'daily',
-      issues: [
-        issue('on time', '2026-11-12', '2026-11-10'),
-        issue('late', '2026-11-06', '2026-11-10'),
-        issue('became overdue', '2026-11-09'),
-        issue('long overdue', '2026-11-02'),
-      ],
-    });
-
-    const issues = sectionOf(buildReportModel(data, today), 'Issues');
-
-    expect(issues.groups.map((g) => [g.title, g.lines.map((l) => [l.text, l.tags[0]?.tone, l.tags[0]?.label])])).toEqual([
-      ['Resolved', [['on time', 'success', 'Resolved on time'], ['late', 'danger', 'Resolved 4 days late']]],
-      ['Became overdue', [['became overdue', 'danger', '1 day overdue']]],
-    ]);
-  });
-
-  it('§7.2: plan vs actual — done, not done in red, and unplanned work', () => {
-    const data = reportData({
-      kind: 'daily',
-      planItems: [planItem('shipped', { completedOn: '2026-11-10' }), planItem('slipped'), planItem('done later', { completedOn: '2026-11-12' })],
-      entries: [entry('planned work', { planItemIds: ['x'] }), entry('unplanned work')],
-    });
-
-    const plan = sectionOf(buildReportModel(data, today), 'Plan vs. actual');
-
-    expect(plan.groups.map((g) => [g.title, g.lines.map((l) => [l.text, l.tags[0]?.label ?? null])])).toEqual([
-      ['Done', [['shipped', 'Done']]],
-      ['Not done', [['slipped', 'Not done'], ['done later', 'Not done']]],
-      ['Unplanned work', [['unplanned work', null]]],
-    ]);
-    expect(plan.groups[1]?.lines[0]?.tags[0]?.tone).toBe('danger');
-  });
-});
-
-describe('weekly sections', () => {
-  it('§7.3: summary counts entries, PRs touched and merged, releases and issues resolved', () => {
-    const data = reportData({
-      kind: 'weekly',
-      entries: [entry('a', { pr: pr(1, 'merged') }), entry('b', { pr: pr(1, 'merged') }), entry('c', { pr: pr(2) }), entry('d')],
-      releases: [release('1.0', '2026-11-12')],
-      issues: [issue('fixed', '2026-11-13', '2026-11-11'), issue('still open', '2026-11-30')],
-    });
-
-    expect(sectionOf(buildReportModel(data, today), 'Summary').summary).toEqual([
-      { label: 'Entries', value: 4 },
-      { label: 'PRs touched', value: 2 },
-      { label: 'PRs merged', value: 1 },
-      { label: 'Releases', value: 1 },
-      { label: 'Issues resolved', value: 1 },
-    ]);
-  });
-
-  it('§7.3: issues resolved and still open and overdue at the end of the week', () => {
-    const data = reportData({
-      kind: 'weekly',
-      asOf: d('2026-11-15'),
-      issues: [issue('resolved', '2026-11-13', '2026-11-12'), issue('overdue', '2026-11-11'), issue('resolved after week', '2026-11-10', '2026-11-18')],
-    });
-
-    expect(texts(sectionOf(buildReportModel(data, today), 'Issues'))).toEqual([
-      ['Resolved', ['resolved']],
-      ['Still open and overdue', ['overdue', 'resolved after week']],
-    ]);
-  });
-
-  it('§7.3: per developer — entries, issues on time vs late, open overdue items', () => {
-    const grace = person('Grace');
-    const ali = person('Ali');
-    const data = reportData({
-      kind: 'weekly',
-      entries: [entry('a', { people: [grace] }), entry('b', { people: [grace, ali] })],
-      issues: [issue('on time', '2026-11-13', '2026-11-12', [grace]), issue('late', '2026-11-09', '2026-11-12', [grace]), issue('overdue', '2026-11-10', null, [ali])],
-      overdueItems: [planItem('slipped', { assignees: [ali] })],
-    });
-
-    const devs = sectionOf(buildReportModel(data, today), 'Per developer');
-
-    // D-19: one table, a row per person, counts in their own columns.
-    expect(devs.groups[0]?.lines.map((l) => [l.text, l.cells?.map((c) => c.text), l.tags.map((t) => t.label)])).toEqual([
-      ['Ali', ['1', '0', '0', '2'], ['Overdue']],
-      ['Grace', ['2', '0', '2', '0'], ['1 on time', '1 late']],
-    ]);
-  });
-
-  it('§7.3: plan vs actual counts carried-over items', () => {
-    const data = reportData({
-      kind: 'weekly',
-      planItems: [planItem('week goal', { horizon: 'week', due: '2026-11-13' })],
-      moves: [
-        { title: 'moved twice', fromDue: d('2026-11-09'), toDue: d('2026-11-10') },
-        { title: 'moved twice', fromDue: d('2026-11-10'), toDue: d('2026-11-16') },
-      ],
-    });
-
-    const plan = sectionOf(buildReportModel(data, today), 'Plan vs. actual');
-
-    expect(plan.groups.map((g) => g.title)).toEqual(['Not done', 'Carried over (2)']);
-    expect(plan.groups[1]?.lines[1]?.detail).toBe('Moved from Tue 10 Nov to Mon 16 Nov');
-    expect(plan.summary.find((s) => s.label === 'Carried over')?.value).toBe(2);
-  });
-});
-
-describe('monthly sections', () => {
-  it('§7.4: merged PRs per area, title and number only', () => {
-    const data = reportData({
-      kind: 'monthly',
-      entries: [
-        entry('a', { area: areas.backend, pr: pr(8, 'merged', 'API v2') }),
-        entry('b', { area: areas.backend, pr: pr(8, 'merged', 'API v2') }),
-        entry('c', { area: areas.frontend, pr: pr(9, 'open') }),
-      ],
-    });
-
-    const merged = sectionOf(buildReportModel(data, today), 'Merged pull requests');
-
-    expect(merged.groups.map((g) => [g.title, g.lines.map((l) => [l.text, l.tags])])).toEqual([['Backend', [['#8 API v2', []]]]]);
-  });
-
-  it('§7.4: completed plan items from week and month plans', () => {
-    const data = reportData({ kind: 'monthly', completedItems: [planItem('Launch', { horizon: 'month', completedOn: '2026-11-25' })] });
-
-    const [done] = sectionOf(buildReportModel(data, today), 'Completed plan items').groups[0]?.lines ?? [];
-
-    expect(done).toMatchObject({ text: 'Launch', detail: 'Completed Wed 25 Nov', people: ['Ali'] });
-  });
-
-  it('§7.4: plan vs actual for the month counts unplanned work instead of listing it', () => {
-    const data = reportData({ kind: 'monthly', planItems: [planItem('m', { horizon: 'month' })], entries: [entry('x'), entry('y')] });
-
-    const plan = sectionOf(buildReportModel(data, today), 'Plan vs. actual');
-
-    expect(plan.groups.map((g) => g.title)).toEqual(['Not done']);
-    expect(plan.summary.find((s) => s.label === 'Unplanned entries')?.value).toBe(2);
-  });
-
-  it('§7.4: the month section order follows the spec', () => {
-    const data = reportData({
-      kind: 'monthly',
-      entries: [entry('x', { pr: pr(1, 'merged') })],
-      releases: [release('2.0', '2026-11-20')],
-      completedItems: [planItem('c', { completedOn: '2026-11-03', horizon: 'week' })],
-      issues: [issue('i', '2026-11-05', '2026-11-04')],
-      planItems: [planItem('p', { horizon: 'month' })],
-    });
-
-    expect(buildReportModel(data, today).sections.map((s) => s.title)).toEqual([
-      'Summary', 'Work done', 'Week by week', 'Releases', 'Merged pull requests', 'Completed plan items', 'Issues', 'Per developer', 'Plan vs. actual',
-    ]);
-  });
-
-  it('§7.4: work done keeps every entry — each PR with its count and people, then its entries with their dates', () => {
-    const grace = person('Grace');
-    const ali = person('Ali');
-    const data = reportData({
-      kind: 'monthly',
-      entries: [
-        entry('first pass', { area: areas.backend, pr: pr(8, 'merged', 'API v2'), date: '2026-11-03', people: [grace] }),
-        entry('review fixes', { area: areas.backend, pr: pr(8, 'merged', 'API v2'), date: '2026-11-05', people: [ali] }),
-        entry('server upgrade', { area: areas.backend, date: '2026-11-14', people: [ali] }),
-      ],
-    });
-
-    const [backend] = sectionOf(buildReportModel(data, today), 'Work done').groups;
-
-    expect(backend?.lines.map((l) => [l.text, l.detail, l.people])).toEqual([
-      ['#8 API v2', '2 entries', ['Ali', 'Grace']],
-      ['server upgrade', 'Sat 14 Nov · weekend work', ['Ali']],
-    ]);
-    expect(backend?.lines[0]?.children.map((l) => [l.text, l.detail, l.people])).toEqual([
-      ['first pass', 'Tue 3 Nov', ['Grace']],
-      ['review fixes', 'Thu 5 Nov', ['Ali']],
-    ]);
-  });
-
-  it('BR-17: an entry carries the issues and plan items it is linked to into the report', () => {
-    const linked = {
-      ...entry('fixed the crash', { date: '2026-11-03' }),
-      issues: [
-        { id: 'i1', title: 'Crash on save', summary: '', cause: '', fix: '', resolves: true },
-        { id: 'i2', title: 'Slow query', summary: '', cause: '', fix: '', resolves: false },
-      ],
-      planItems: [{ id: 'p1', title: 'Ship login', completes: false }],
-    };
-
-    const monthly = buildReportModel(reportData({ kind: 'monthly', entries: [linked] }), today);
-    const daily = buildReportModel(reportData({ kind: 'daily', start: d('2026-11-03'), entries: [linked] }), today);
-
-    expect(sectionOf(monthly, 'Work done').groups[0]?.lines[0]?.detail).toBe('Tue 3 Nov · Issues: Crash on save, Slow query · Plan: Ship login');
-    expect(sectionOf(daily, 'Work done').groups[0]?.lines[0]?.detail).toBe('Issues: Crash on save, Slow query · Plan: Ship login');
-  });
-
-  it('§7.4: week by week — what was logged, shipped and resolved in each week of the month', () => {
-    const data = reportData({
-      kind: 'monthly',
-      entries: [
-        entry('a', { date: '2026-11-03', pr: pr(1, 'merged') }),
-        entry('b', { date: '2026-11-04', pr: pr(1, 'merged') }),
-        entry('c', { date: '2026-11-12', people: [person('Grace')] }),
-      ],
-      releases: [release('2.0', '2026-11-12')],
-      issues: [issue('fixed', '2026-11-13', '2026-11-12')],
-    });
-
-    const [weeks] = sectionOf(buildReportModel(data, today), 'Week by week').groups;
-
-    expect(weeks?.lines.map((l) => [l.text, l.detail])).toEqual([
-      ['1 Nov 2026', 'Nothing logged'],
-      ['2–8 Nov 2026', '2 entries · 1 PR'],
-      ['9–15 Nov 2026', '1 entry · 1 release · 1 issue resolved'],
-      ['16–22 Nov 2026', 'Nothing logged'],
-      ['23–29 Nov 2026', 'Nothing logged'],
-      ['30 Nov 2026', 'Nothing logged'],
-    ]);
-    expect(weeks?.lines[2]?.people).toEqual(['Grace']);
-  });
-
-  it('§7.4: issues opened, resolved, overdue and still open — each with its dates and the PR that resolved it', () => {
-    const data = reportData({
-      kind: 'monthly',
-      asOf: d('2026-11-30'),
-      issues: [
-        issue('new and fixed', '2026-11-13', '2026-11-12', undefined, 'medium', { assignedOn: '2026-11-09', resolvedBy: pr(12, 'merged', 'Add login') }),
-        issue('new and open', '2026-12-15', null, undefined, 'medium', { assignedOn: '2026-11-20' }),
-        issue('old and overdue', '2026-11-11'),
-        issue('old and open', '2026-12-20'),
-      ],
-    });
-
-    const issues = sectionOf(buildReportModel(data, today), 'Issues');
-
-    expect(texts(issues)).toEqual([
-      ['Opened', ['new and fixed', 'new and open']],
-      ['Resolved', ['new and fixed']],
-      ['Still open and overdue', ['old and overdue']],
-      ['Still open', ['new and open', 'old and open']],
-    ]);
-    expect(issues.groups[1]?.lines[0]?.detail).toBe('Assigned Mon 9 Nov · deadline Fri 13 Nov · resolved Thu 12 Nov · by #12 Add login');
-    expect(issues.groups[0]?.lines.map((l) => l.tags.map((t) => t.label))).toEqual([['Resolved on time'], ['Open']]);
-  });
-
-  it('BR-44: a resolved issue carries the cause and fix from the log that closed it', () => {
-    const data = reportData({
-      kind: 'weekly',
-      issues: [issue('Share links broken', '2026-11-13', '2026-11-12', undefined, 'medium', { cause: 'Old API server', fix: 'Moved the domain' })],
-    });
-
-    const resolved = sectionOf(buildReportModel(data, today), 'Issues').groups.find((group) => group.title === 'Resolved');
-
-    expect(resolved?.lines[0]?.children.map((line) => line.text)).toEqual(['Cause: Old API server', 'Fix: Moved the domain']);
-  });
-
-  it('§7.4: the month summary also counts days worked, issues opened and still open, and completed plan items', () => {
-    const data = reportData({
-      kind: 'monthly',
-      asOf: d('2026-11-30'),
-      entries: [entry('a', { date: '2026-11-03' }), entry('b', { date: '2026-11-03' }), entry('c', { date: '2026-11-04' })],
-      issues: [issue('new', '2026-12-15', null, undefined, 'medium', { assignedOn: '2026-11-20' })],
-      completedItems: [planItem('Launch', { horizon: 'month', completedOn: '2026-11-25' })],
-    });
-
-    expect(sectionOf(buildReportModel(data, today), 'Summary').summary).toEqual([
-      { label: 'Entries', value: 3 },
-      { label: 'Days with work logged', value: 2 },
-      { label: 'PRs touched', value: 0 },
-      { label: 'PRs merged', value: 0 },
-      { label: 'Releases', value: 0 },
-      { label: 'Issues opened', value: 1 },
-      { label: 'Issues resolved', value: 0 },
-      { label: 'Issues still open', value: 1 },
-      { label: 'Plan items completed', value: 1 },
-    ]);
   });
 });

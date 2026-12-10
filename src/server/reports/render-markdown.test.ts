@@ -18,7 +18,8 @@ describe('Markdown export', () => {
       ],
       releases: [release('1.4.0', '2026-11-12', [pr(12, 'merged', 'Add login')])],
       issues: [issue('Crash on save', '2026-11-10', '2026-11-12')],
-      planItems: [planItem('Ship login', { horizon: 'week', due: '2026-11-13', completedOn: '2026-11-12' })],
+      completedItems: [planItem('Ship login', { horizon: 'week', due: '2026-11-13', completedOn: '2026-11-12' })],
+      planItems: [planItem('Write the docs', { horizon: 'week', due: '2026-11-13', status: 'in_progress' })],
     });
 
     expect(renderMarkdown(buildReportModel(data, today))).toMatchSnapshot();
@@ -33,7 +34,7 @@ describe('Markdown export', () => {
   it('R-10: status appears as a bold text label', () => {
     const markdown = renderMarkdown(buildReportModel(reportData({ kind: 'daily', entries: [entry('x', { pr: pr(1, 'closed') })] }), today));
 
-    expect(markdown).toContain('| \\#1 PR 1 | **[Closed]** |');
+    expect(markdown).toContain('| x | app\\#1 | **[Done]** | Grace |');
   });
 
   it('escapes Markdown and HTML in user text so it stays literal', () => {
