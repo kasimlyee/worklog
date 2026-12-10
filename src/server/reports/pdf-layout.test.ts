@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isoDate as d } from '#src/server/domain/calendar.ts';
 import { entry, issue, person, pr, reportData } from '#tests/fixtures/report-data.ts';
+import { panelledModel } from '#tests/fixtures/report-model.ts';
 import { buildReportModel } from './build.ts';
 import { a4, layoutReport, layoutText, wrapText, type Item, type Measure } from './pdf-layout.ts';
 
@@ -69,5 +70,17 @@ describe('PDF layout', () => {
 
     expect(pages).toHaveLength(1);
     expect(layoutText(pages)).toContain('No work recorded for this period.');
+  });
+
+  it('draws boxes side by side, a section summary, indented nested rows and wrapped tags', () => {
+    const items = layoutReport(panelledModel, measure).flatMap((page) => page.items);
+    const all = texts(items);
+
+    expect(all).toEqual(expect.arrayContaining(['GOALS', 'RISKS', 'Ship login', 'Wire the form', '2', 'ITEMS']));
+    const parent = items.find((item) => item.type === 'text' && item.text === 'Ship login' && item.font === 'bold');
+    const child = items.find((item) => item.type === 'text' && item.text === 'Wire the form');
+    expect(child?.type === 'text' && parent?.type === 'text' && child.x > parent.x).toBe(true);
+    const tagRows = new Set(items.flatMap((item) => (item.type === 'rect' && typeof item.fill === 'object' && item.fill !== null ? [item.top] : [])));
+    expect(tagRows.size).toBeGreaterThan(1);
   });
 });

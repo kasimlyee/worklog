@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isoDate as d } from '#src/server/domain/calendar.ts';
 import { areas, entry, issue, person, planItem, pr, release, reportData } from '#tests/fixtures/report-data.ts';
+import { panelledModel } from '#tests/fixtures/report-model.ts';
 import { buildReportModel } from './build.ts';
 import { escapeMarkdown, renderMarkdown } from './render-markdown.ts';
 
@@ -46,5 +47,13 @@ describe('Markdown export', () => {
     expect(escapeMarkdown('+ not a list')).toBe('\\+ not a list');
     expect(escapeMarkdown('1.4.0 and C++ and a-b')).toBe('1.4.0 and C++ and a-b');
     expect(escapeMarkdown('two\nlines')).toBe('two lines');
+  });
+
+  it('renders boxes as lists, a section summary and nested rows with ↳', () => {
+    const md = renderMarkdown(panelledModel);
+
+    expect(md).toContain('**Goals**\n\n- Ship login\n- Fix the crash on save');
+    expect(md).toContain('Items: **2**');
+    expect(md).toContain('| ↳ Wire the form |');
   });
 });
