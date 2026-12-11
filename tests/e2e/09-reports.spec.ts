@@ -17,8 +17,8 @@ test('R-02: preview and export every report kind', async ({ signedIn: page }) =>
   const preview = page.getByRole('article', { name: 'Report preview' });
   await expect(preview.getByRole('heading', { level: 2 })).toHaveText('Daily report');
   await expect(preview).toContainText('Daily report · Atlas');
-  await expect(preview).toContainText('#12 Add login');
   await expect(preview).toContainText('Wired the login form');
+  await expect(preview).toContainText('app#12');
   await expect(preview).toContainText('Prepared by Kasim Test');
 
   // R-04: a report note appears under the header.
@@ -29,7 +29,7 @@ test('R-02: preview and export every report kind', async ({ signedIn: page }) =>
   const [markdown] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Export Markdown' }).click()]);
   expect(markdown.suggestedFilename()).toBe(`atlas_daily_${today}.md`);
   const text = await readFile(await markdown.path(), 'utf8');
-  for (const expected of ['# Atlas — Daily report', '> Quiet day.', '### Frontend', '| \\#12 Add login | **[Merged]** |', '| ↳ Wired the login form |']) {
+  for (const expected of ['# Atlas — Daily report', '> Quiet day.', '## Done', '### Frontend', '| Wired the login form | app\\#12 | **[Done]** | Grace |']) {
     expect(text).toContain(expected);
   }
 
@@ -39,14 +39,14 @@ test('R-02: preview and export every report kind', async ({ signedIn: page }) =>
 
   await page.getByRole('navigation', { name: 'Report type' }).getByRole('link', { name: 'Weekly' }).click();
   await expect(preview.getByRole('heading', { level: 2 })).toHaveText(/^Week \d+ report$/);
-  await expect(preview.getByText('PRs touched')).toBeVisible();
+  await expect(preview.getByText('PRs merged')).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`kind=weekly&date=${today}`));
   const [weekly] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Export Markdown' }).click()]);
   expect(weekly.suggestedFilename()).toBe(`atlas_weekly_${weekStart(today)}.md`);
 
   await page.getByRole('navigation', { name: 'Report type' }).getByRole('link', { name: 'Monthly' }).click();
   await expect(preview.getByRole('heading', { level: 2 })).toHaveText(/^\w+ \d{4} report$/);
-  await expect(preview).toContainText('Merged pull requests');
+  await expect(preview).toContainText('Week by week');
 });
 
 test('R-08: an empty period still previews and exports', async ({ signedIn: page }) => {
