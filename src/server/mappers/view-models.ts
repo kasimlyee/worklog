@@ -21,7 +21,8 @@ import type { IssueHistory } from '#src/server/services/issue-history.ts';
 import type { NoteFormValues, NoteVM } from '#src/ui/view-models/notes.ts';
 import type { PlanItemDetailVM, PlanItemVM, PlansVM } from '#src/ui/view-models/plans.ts';
 import type { ReleaseDetailVM, ReleaseVM } from '#src/ui/view-models/releases.ts';
-import type { AreaVM, PersonVM, PullRequestRowVM } from '#src/ui/view-models/settings.ts';
+import type { AreaVM, GithubSettingsVM, PersonVM, PullRequestRowVM } from '#src/ui/view-models/settings.ts';
+import type { GithubSettings, SyncCounts } from '#src/server/services/github-sync.ts';
 import { deadlineTag, issuePriorityTag, issueStatusTag, planStatusTag, prStateTag, releaseStatusTag } from './status.ts';
 
 /* Service outputs → the view-models the UI components accept (docs/04 §3.1). Pure. */
@@ -287,7 +288,12 @@ export function toNoteFormValues(note: Note): NoteFormValues {
 }
 
 export const toAreaVM = (area: Area): AreaVM => ({ id: area.id, name: area.name, isArchived: area.isArchived });
-export const toPersonVM = (person: Person): PersonVM => ({ id: person.id, name: person.name, isArchived: person.isArchived });
+export const toPersonVM = (person: Person): PersonVM => ({
+  id: person.id,
+  name: person.name,
+  githubLogin: person.githubLogin ?? '',
+  isArchived: person.isArchived,
+});
 
 /** Option lists for forms (archived areas and people are already left out, BR-06). */
 export function toPickers(options: PickerOptions): Pickers {
@@ -451,4 +457,39 @@ export function toOverviewVM(overview: Overview, today: IsoDate): OverviewVM {
 /** BR-43 */
 export function toWorkloadVM(workload: readonly Workload[]): readonly WorkloadVM[] {
   return workload.map((row) => ({ ...row }));
+}
+
+const countLabels: readonly (readonly [keyof SyncCounts, string])[] = [
+  ['issuesAdded', 'issues added'],
+  ['issuesUpdated', 'issues updated'],
+  ['planItemsAdded', 'plan items added'],
+  ['planItemsMoved', 'plan items moved'],
+  ['entriesAdded', 'log entries added'],
+  ['issuesClosed', 'issues closed'],
+  ['waiting', 'waiting'],
+];
+
+/** BR-51, BR-56 */
+export function toGithubSettingsVM(settings: GithubSettings, timeZone: string): GithubSettingsVM {
+  const run = settings.lastRun;
+  const when = (date: Date): string =>
+    new Intl.DateTimeFormat('en-GB', { timeZone, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(date);
+  return {
+    owner: settings.owner ?? '',
+    projectNumber: settings.projectNumber === null ? '' : String(settings.projectNumber),
+    since: settings.since ?? '',
+    isLinked: settings.owner !== null,
+    lastRun:
+      run === null
+        ? null
+        : {
+            when: when(run.finishedAt ?? run.startedAt),
+            outcome: run.outcome ?? 'running',
+            summary: countLabels
+              .map(([key, label]) => `${String(run.counts[key] ?? 0)} ${label}`)
+              .join(', '),
+            error: run.error ?? '',
+          },
+    waiting: (run?.waiting ?? []).map((item) => ({ url: item.url, title: item.title, missing: item.missing.join(' and ') })),
+  };
 }

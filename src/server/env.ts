@@ -47,6 +47,8 @@ const envSchema = z.object({
     .transform((url) => url.replace(/\/+$/, ''))
     .default('https://api.github.com'),
   REPORT_AUTHOR_NAME: requiredText.max(120),
+  // BR-56: shared with the scheduled function; without it the sync route does not exist.
+  GITHUB_SYNC_SECRET: z.string().min(32, 'must be at least 32 characters').optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

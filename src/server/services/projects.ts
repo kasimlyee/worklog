@@ -19,7 +19,7 @@ export type Project = {
   readonly isArchived: boolean;
 };
 export type Area = { readonly id: string; readonly name: string; readonly position: number; readonly isArchived: boolean };
-export type Person = { readonly id: string; readonly name: string; readonly isArchived: boolean };
+export type Person = { readonly id: string; readonly name: string; readonly githubLogin: string | null; readonly isArchived: boolean };
 
 const toProject = (row: ProjectRow): Project => ({
   id: row.id,
@@ -29,7 +29,7 @@ const toProject = (row: ProjectRow): Project => ({
   isArchived: row.archivedAt !== null,
 });
 const toArea = (row: AreaRow): Area => ({ id: row.id, name: row.name, position: row.position, isArchived: row.archivedAt !== null });
-const toPerson = (row: PersonRow): Person => ({ id: row.id, name: row.name, isArchived: row.archivedAt !== null });
+const toPerson = (row: PersonRow): Person => ({ id: row.id, name: row.name, githubLogin: row.githubLogin, isArchived: row.archivedAt !== null });
 
 /* ---------------------------------------------------------------- projects */
 
@@ -196,6 +196,18 @@ export async function reorderAreas(db: Db, projectId: string, input: unknown): P
 const personInput = z.object({ name: requiredText('Name', 80) });
 const duplicatePerson = invalid({ name: 'A person with this name already exists.' });
 
+/** BR-52: renaming also sets the GitHub login that links the person to GitHub work. */
+const renameInput = personInput.extend({
+  githubLogin: z
+    .string()
+    .trim()
+    .max(39, 'A GitHub login is at most 39 characters.')
+    .regex(/^[A-Za-z0-9-]*$/, 'A GitHub login has only letters, digits and dashes.')
+    .nullish()
+    .transform((value) => (value === undefined || value === null || value === '' ? null : value)),
+});
+const duplicateLogin = invalid({ githubLogin: 'Another person already has this GitHub login.' });
+
 export async function listPeople(db: Db, { includeArchived = false } = {}): Promise<readonly Person[]> {
   return (await selectPeople(db, includeArchived)).map(toPerson);
 }
@@ -216,7 +228,7 @@ export async function createPerson(db: Db, input: unknown): Promise<ServiceResul
 }
 
 export async function renamePerson(db: Db, personId: string, input: unknown): Promise<ServiceResult<Person>> {
-  const parsed = parseInput(personInput, input);
+  const parsed = parseInput(renameInput, input);
   if (!parsed.ok) {
     return parsed;
   }
@@ -224,11 +236,14 @@ export async function renamePerson(db: Db, personId: string, input: unknown): Pr
     return notFound;
   }
   try {
-    const row = await updatePersonRow(db, personId, { name: parsed.value.name });
+    const row = await updatePersonRow(db, personId, { name: parsed.value.name, githubLogin: parsed.value.githubLogin });
     return row === undefined ? notFound : ok(toPerson(row));
   } catch (error) {
     if (isUniqueViolation(error, 'people_name_key')) {
       return duplicatePerson;
+    }
+    if (isUniqueViolation(error, 'people_github_login_unique')) {
+      return duplicateLogin;
     }
     throw error;
   }

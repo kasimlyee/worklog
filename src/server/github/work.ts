@@ -1,0 +1,289 @@
+import 'server-only';
+import * as z from 'zod';
+import { err, ok, type Result } from '#src/lib/result.ts';
+import { parseIsoDate, type IsoDate } from '#src/server/domain/calendar.ts';
+import type { GitHubIssue, GitHubPullRequest, ProjectFields } from '#src/server/domain/github-work.ts';
+import type { GitHubErrorCode } from './client.ts';
+
+/*
+ * BR-51: reads a GitHub Project (its issues and their field values, and its linked
+ * repositories) and the pull requests merged in those repositories. Read-only GraphQL;
+ * every answer is validated. `fetch` is injected so tests never call GitHub.
+ */
+
+export type ProjectSnapshot = {
+  readonly title: string;
+  readonly repositories: readonly { readonly owner: string; readonly repo: string }[];
+  readonly issues: readonly GitHubIssue[];
+};
+
+export type WorkClient = {
+  readonly fetchProject: (owner: string, number: number) => Promise<Result<ProjectSnapshot, GitHubErrorCode>>;
+  readonly fetchMergedPullRequests: (
+    owner: string,
+    repo: string,
+    since: IsoDate,
+  ) => Promise<Result<readonly GitHubPullRequest[], GitHubErrorCode>>;
+};
+
+type ClientOptions = {
+  readonly fetch: typeof fetch;
+  readonly apiUrl: string;
+  readonly token: string;
+  readonly timeoutMs?: number;
+};
+
+const pageInfo = z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() });
+const login = z.object({ login: z.string() });
+// A select, date or iteration value with its field's name; other kinds come back empty.
+const fieldValue = z.object({
+  name: z.string().optional(),
+  date: z.string().optional(),
+  startDate: z.string().optional(),
+  field: z.object({ name: z.string() }).nullish(),
+});
+
+const issueContent = z.object({
+  __typename: z.literal('Issue'),
+  id: z.string(),
+  url: z.string(),
+  number: z.number().int().positive(),
+  title: z.string(),
+  body: z.string(),
+  state: z.enum(['OPEN', 'CLOSED']),
+  createdAt: z.string(),
+  closedAt: z.string().nullable(),
+  repository: z.object({ name: z.string(), owner: login }),
+  assignees: z.object({ nodes: z.array(login) }),
+});
+
+const projectItem = z.object({
+  content: z.union([issueContent, z.looseObject({ __typename: z.string() }), z.null()]),
+  fieldValues: z.object({ nodes: z.array(fieldValue.nullable()) }),
+});
+
+const projectPage = z.object({
+  organization: z
+    .object({
+      projectV2: z
+        .object({
+          title: z.string(),
+          repositories: z.object({ nodes: z.array(z.object({ name: z.string(), owner: login })) }),
+          items: z.object({ pageInfo, nodes: z.array(projectItem.nullable()) }),
+        })
+        .nullable(),
+    })
+    .nullable(),
+});
+
+const pullRequestNode = z.object({
+  id: z.string(),
+  url: z.string(),
+  number: z.number().int().positive(),
+  title: z.string(),
+  body: z.string(),
+  mergedAt: z.string(),
+  headRefName: z.string(),
+  author: z.object({ __typename: z.string(), login: z.string() }).nullable(),
+  repository: z.object({ name: z.string(), owner: login }),
+  closingIssuesReferences: z.object({ nodes: z.array(z.object({ url: z.string() })) }),
+});
+
+const searchPage = z.object({
+  search: z.object({ pageInfo, nodes: z.array(z.union([pullRequestNode, z.looseObject({})])) }),
+});
+
+const graphQlAnswer = z.object({
+  data: z.unknown().optional(),
+  errors: z.array(z.object({ type: z.string().optional(), message: z.string() })).optional(),
+});
+
+const projectQuery = `query($owner: String!, $number: Int!, $after: String) {
+  organization(login: $owner) {
+    projectV2(number: $number) {
+      title
+      repositories(first: 50) { nodes { name owner { login } } }
+      items(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          content {
+            __typename
+            ... on Issue {
+              id url number title body state createdAt closedAt
+              repository { name owner { login } }
+              assignees(first: 10) { nodes { login } }
+            }
+          }
+          fieldValues(first: 30) {
+            nodes {
+              ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } }
+              ... on ProjectV2ItemFieldDateValue { date field { ... on ProjectV2FieldCommon { name } } }
+              ... on ProjectV2ItemFieldIterationValue { startDate field { ... on ProjectV2FieldCommon { name } } }
+            }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+const pullRequestQuery = `query($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: 50, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      ... on PullRequest {
+        id url number title body mergedAt headRefName
+        author { __typename login }
+        repository { name owner { login } }
+        closingIssuesReferences(first: 20) { nodes { url } }
+      }
+    }
+  }
+}`;
+
+/** The field values notd reads, by the field names in docs/07. */
+function fieldsOf(values: readonly (z.infer<typeof fieldValue> | null)[]): ProjectFields {
+  const byName = new Map<string, string>();
+  for (const value of values) {
+    const field = value?.field?.name;
+    const raw = value?.name ?? value?.date ?? value?.startDate;
+    if (field !== undefined && raw !== undefined) {
+      byName.set(field.trim().toLowerCase(), raw);
+    }
+  }
+  const date = (name: string): IsoDate | null => parseIsoDate(byName.get(name) ?? '');
+  return {
+    status: byName.get('status') ?? null,
+    area: byName.get('area') ?? null,
+    priority: byName.get('priority') ?? null,
+    startDate: date('start date'),
+    targetDate: date('target date'),
+    week: date('week'),
+  };
+}
+
+export function createWorkClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 15_000 }: ClientOptions): WorkClient {
+  async function graphql(query: string, variables: Record<string, unknown>): Promise<Result<unknown, GitHubErrorCode>> {
+    let response: Response;
+    try {
+      response = await fetchImpl(`${apiUrl}/graphql`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, variables }),
+        signal: AbortSignal.timeout(timeoutMs),
+        cache: 'no-store',
+      });
+    } catch (error) {
+      return err(error instanceof DOMException && error.name === 'TimeoutError' ? 'timeout' : 'network');
+    }
+    if (response.status === 401) {
+      return err('unauthorized');
+    }
+    if (response.status === 403 || response.status === 429) {
+      return err(response.headers.get('x-ratelimit-remaining') === '0' || response.status === 429 ? 'rate_limited' : 'forbidden');
+    }
+    if (!response.ok) {
+      return err('invalid_response');
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      return err('invalid_response');
+    }
+    const answer = graphQlAnswer.safeParse(body);
+    if (!answer.success) {
+      return err('invalid_response');
+    }
+    const firstError = answer.data.errors?.[0];
+    if (firstError !== undefined) {
+      return err(firstError.type === 'NOT_FOUND' ? 'not_found_or_no_access' : firstError.type === 'FORBIDDEN' ? 'forbidden' : 'invalid_response');
+    }
+    return ok(answer.data.data);
+  }
+
+  return {
+    fetchProject: async (owner, number) => {
+      let title = '';
+      let repositories: { owner: string; repo: string }[] = [];
+      const issues: GitHubIssue[] = [];
+      let after: string | null = null;
+      do {
+        const answer = await graphql(projectQuery, { owner, number, after });
+        if (!answer.ok) {
+          return answer;
+        }
+        const parsed = projectPage.safeParse(answer.value);
+        if (!parsed.success) {
+          return err('invalid_response');
+        }
+        const project = parsed.data.organization?.projectV2;
+        if (project === null || project === undefined) {
+          return err('not_found_or_no_access');
+        }
+        title = project.title;
+        repositories = project.repositories.nodes.map((node) => ({ owner: node.owner.login, repo: node.name }));
+        for (const item of project.items.nodes) {
+          const content = item?.content;
+          if (content?.__typename !== 'Issue') {
+            continue;
+          }
+          const issue = issueContent.parse(content);
+          issues.push({
+            id: issue.id,
+            url: issue.url,
+            owner: issue.repository.owner.login,
+            repo: issue.repository.name,
+            number: issue.number,
+            title: issue.title,
+            body: issue.body,
+            open: issue.state === 'OPEN',
+            createdAt: issue.createdAt,
+            closedAt: issue.closedAt,
+            assignees: issue.assignees.nodes.map((node) => node.login),
+            fields: fieldsOf(item?.fieldValues.nodes ?? []),
+          });
+        }
+        after = project.items.pageInfo.hasNextPage ? project.items.pageInfo.endCursor : null;
+      } while (after !== null);
+      return ok({ title, repositories, issues });
+    },
+
+    fetchMergedPullRequests: async (owner, repo, since) => {
+      const pulls: GitHubPullRequest[] = [];
+      let after: string | null = null;
+      do {
+        const answer = await graphql(pullRequestQuery, { q: `repo:${owner}/${repo} is:pr is:merged merged:>=${since}`, after });
+        if (!answer.ok) {
+          return answer;
+        }
+        const parsed = searchPage.safeParse(answer.value);
+        if (!parsed.success) {
+          return err('invalid_response');
+        }
+        for (const node of parsed.data.search.nodes) {
+          const pr = pullRequestNode.safeParse(node);
+          if (!pr.success) {
+            continue;
+          }
+          pulls.push({
+            id: pr.data.id,
+            url: pr.data.url,
+            owner: pr.data.repository.owner.login,
+            repo: pr.data.repository.name,
+            number: pr.data.number,
+            title: pr.data.title,
+            body: pr.data.body,
+            // A bot's pull request (Dependabot, release-please) is nobody's work.
+            author: pr.data.author !== null && pr.data.author.__typename !== 'Bot' ? pr.data.author.login : null,
+            mergedAt: pr.data.mergedAt,
+            headRef: pr.data.headRefName,
+            linkedIssueUrls: pr.data.closingIssuesReferences.nodes.map((node) => node.url),
+          });
+        }
+        after = parsed.data.search.pageInfo.hasNextPage ? parsed.data.search.pageInfo.endCursor : null;
+      } while (after !== null);
+      return ok(pulls);
+    },
+  };
+}

@@ -1,0 +1,199 @@
+import 'server-only';
+import { sql } from 'kysely';
+import type { Db } from '#src/server/db/client.ts';
+import type { GithubWaitingItem, IssueStatus, PlanItemStatus } from '#src/server/db/types.ts';
+import type { IsoDate } from '#src/server/domain/calendar.ts';
+
+/** BR-51: projects that follow a GitHub Project. */
+export type LinkedProject = {
+  readonly id: string;
+  readonly name: string;
+  readonly githubOwner: string;
+  readonly githubProjectNumber: number;
+  readonly githubSince: IsoDate;
+};
+
+export async function selectLinkedProjects(db: Db, projectId?: string): Promise<readonly LinkedProject[]> {
+  const rows = await db
+    .selectFrom('projects')
+    .select(['id', 'name', 'githubOwner', 'githubProjectNumber', 'githubSince'])
+    .where('archivedAt', 'is', null)
+    .where('githubOwner', 'is not', null)
+    .$if(projectId !== undefined, (q) => q.where('id', '=', projectId ?? ''))
+    .orderBy('name')
+    .execute();
+  return rows.flatMap((row) =>
+    row.githubOwner !== null && row.githubProjectNumber !== null && row.githubSince !== null
+      ? [{ id: row.id, name: row.name, githubOwner: row.githubOwner, githubProjectNumber: row.githubProjectNumber, githubSince: row.githubSince }]
+      : [],
+  );
+}
+
+export async function updateProjectGithub(
+  db: Db,
+  projectId: string,
+  values: { readonly githubOwner: string | null; readonly githubProjectNumber: number | null; readonly githubSince: IsoDate | null },
+): Promise<boolean> {
+  const result = await db.updateTable('projects').set({ ...values, updatedAt: new Date() }).where('id', '=', projectId).executeTakeFirst();
+  return result.numUpdatedRows > 0n;
+}
+
+export type PersonLogin = { readonly id: string; readonly name: string; readonly githubLogin: string | null };
+
+export async function selectPeopleLogins(db: Db): Promise<readonly PersonLogin[]> {
+  return await db.selectFrom('people').select(['id', 'name', 'githubLogin']).orderBy('name').execute();
+}
+
+export async function setPersonLogin(db: Db, personId: string, githubLogin: string | null): Promise<boolean> {
+  const result = await db.updateTable('people').set({ githubLogin }).where('id', '=', personId).executeTakeFirst();
+  return result.numUpdatedRows > 0n;
+}
+
+/** BR-52: a person for a login nobody has yet, named by the login (renamed by hand later). */
+export async function insertPersonForLogin(db: Db, githubLogin: string): Promise<string> {
+  const name = (await db.selectFrom('people').select('id').where('name', '=', githubLogin).executeTakeFirst()) === undefined
+    ? githubLogin
+    : `${githubLogin} (GitHub)`;
+  const { id } = await db.insertInto('people').values({ name, githubLogin }).returning('id').executeTakeFirstOrThrow();
+  return id;
+}
+
+export type CopiedIssue = {
+  readonly id: string;
+  readonly projectId: string;
+  readonly githubId: string | null;
+  readonly status: IssueStatus;
+};
+
+/** BR-53: an issue copied from GitHub, or one written by hand that links to it, in any project. */
+export async function selectIssueForGithub(db: Db, githubId: string, url: string): Promise<CopiedIssue | undefined> {
+  return await db
+    .selectFrom('issues')
+    .select(['id', 'projectId', 'githubId', 'status'])
+    .where((eb) => eb.or([eb('githubId', '=', githubId), eb.and([eb('githubId', 'is', null), eb('externalUrl', '=', url)])]))
+    .orderBy(sql`github_id IS NULL`)
+    .orderBy('createdAt')
+    .executeTakeFirst();
+}
+
+export async function setIssueGithubId(db: Db, issueId: string, githubId: string): Promise<void> {
+  await db.updateTable('issues').set({ githubId }).where('id', '=', issueId).execute();
+}
+
+/** Issues of a project by their external link, for matching a pull request's named issues. */
+export async function selectIssuesByUrl(db: Db, urls: readonly string[]): Promise<readonly { id: string; projectId: string; url: string }[]> {
+  if (urls.length === 0) {
+    return [];
+  }
+  const rows = await db
+    .selectFrom('issues')
+    .select(['id', 'projectId', 'externalUrl'])
+    .where('externalUrl', 'in', urls)
+    .orderBy(sql`github_id IS NULL`)
+    .execute();
+  return rows.flatMap((row) => (row.externalUrl === null ? [] : [{ id: row.id, projectId: row.projectId, url: row.externalUrl }]));
+}
+
+export type CopiedPlanItem = { readonly id: string; readonly planId: string; readonly dueDate: IsoDate; readonly status: PlanItemStatus };
+
+export async function selectPlanItemByGithubId(db: Db, githubId: string): Promise<CopiedPlanItem | undefined> {
+  return await db.selectFrom('planItems').select(['id', 'planId', 'dueDate', 'status']).where('githubId', '=', githubId).executeTakeFirst();
+}
+
+export async function setPlanItemGithub(db: Db, itemId: string, githubId: string, status: PlanItemStatus): Promise<void> {
+  await db.updateTable('planItems').set({ githubId, status, updatedAt: new Date() }).where('id', '=', itemId).execute();
+}
+
+export async function selectEntryByGithubId(db: Db, githubId: string): Promise<{ readonly id: string } | undefined> {
+  return await db.selectFrom('entries').select('id').where('githubId', '=', githubId).executeTakeFirst();
+}
+
+export async function setEntryGithubId(db: Db, entryId: string, githubId: string): Promise<void> {
+  await db.updateTable('entries').set({ githubId }).where('id', '=', entryId).execute();
+}
+
+/** BR-53: whether a row came from GitHub (and so is read-only here). */
+export async function isFromGithub(db: Db, table: 'issues' | 'planItems' | 'entries', id: string): Promise<boolean> {
+  const row = await db.selectFrom(table).select('githubId').where('id', '=', id).executeTakeFirst();
+  return row !== undefined && row.githubId !== null;
+}
+
+export async function insertSyncRun(db: Db, projectId: string): Promise<string> {
+  const { id } = await db.insertInto('githubSyncRuns').values({ projectId }).returning('id').executeTakeFirstOrThrow();
+  return id;
+}
+
+export async function finishSyncRun(
+  db: Db,
+  runId: string,
+  values: {
+    readonly outcome: 'ok' | 'failed';
+    readonly counts: Readonly<Record<string, number>>;
+    readonly waiting: readonly GithubWaitingItem[];
+    readonly error: string | null;
+  },
+): Promise<void> {
+  await db
+    .updateTable('githubSyncRuns')
+    .set({
+      outcome: values.outcome,
+      counts: JSON.stringify(values.counts),
+      waiting: JSON.stringify(values.waiting),
+      error: values.error,
+      finishedAt: new Date(),
+    })
+    .where('id', '=', runId)
+    .execute();
+}
+
+export type SyncRunRow = {
+  readonly startedAt: Date;
+  readonly finishedAt: Date | null;
+  readonly outcome: 'ok' | 'failed' | null;
+  readonly counts: Record<string, number>;
+  readonly waiting: readonly GithubWaitingItem[];
+  readonly error: string | null;
+};
+
+export async function selectLatestSyncRun(db: Db, projectId: string): Promise<SyncRunRow | undefined> {
+  return await db
+    .selectFrom('githubSyncRuns')
+    .select(['startedAt', 'finishedAt', 'outcome', 'counts', 'waiting', 'error'])
+    .where('projectId', '=', projectId)
+    .orderBy('startedAt', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+}
+
+export async function selectIssueDates(db: Db, issueId: string): Promise<{ readonly assignedOn: IsoDate; readonly deadline: IsoDate }> {
+  return await db.selectFrom('issues').select(['assignedOn', 'deadline']).where('id', '=', issueId).executeTakeFirstOrThrow();
+}
+
+export async function selectIssueAssigneeIds(db: Db, issueId: string): Promise<string[]> {
+  const rows = await db.selectFrom('issueAssignees').select('personId').where('issueId', '=', issueId).execute();
+  return rows.map((row) => row.personId);
+}
+
+export async function selectPlanItemAssigneeIds(db: Db, itemId: string): Promise<string[]> {
+  const rows = await db.selectFrom('planItemAssignees').select('personId').where('planItemId', '=', itemId).execute();
+  return rows.map((row) => row.personId);
+}
+
+/** The GitHub logins of the people on these issues. */
+export async function selectIssueAssigneeLogins(db: Db, issueIds: readonly string[]): Promise<string[]> {
+  if (issueIds.length === 0) {
+    return [];
+  }
+  const rows = await db
+    .selectFrom('issueAssignees as ia')
+    .innerJoin('people as p', 'p.id', 'ia.personId')
+    .select('p.githubLogin')
+    .where('ia.issueId', 'in', issueIds)
+    .execute();
+  return rows.flatMap((row) => (row.githubLogin === null ? [] : [row.githubLogin]));
+}
+
+export async function selectIssueArea(db: Db, issueId: string): Promise<string | null> {
+  const row = await db.selectFrom('issues').select('areaId').where('id', '=', issueId).executeTakeFirst();
+  return row?.areaId ?? null;
+}

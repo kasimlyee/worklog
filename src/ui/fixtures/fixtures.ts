@@ -625,12 +625,25 @@ export const settings: SettingsVM = {
     { id: 'a3', name: 'Mobile', isArchived: false },
     { id: 'a4', name: 'Legacy', isArchived: true },
   ],
+  github: { owner: '', projectNumber: '', since: '', isLinked: false, lastRun: null, waiting: [] },
+};
+
+export const linkedSettings: SettingsVM = {
+  ...settings,
+  github: {
+    owner: 'acme',
+    projectNumber: '3',
+    since: '2026-11-02',
+    isLinked: true,
+    lastRun: { when: '10 Nov, 09:30', outcome: 'ok', summary: '2 issues added, 1 log entries added, 1 waiting', error: '' },
+    waiting: [{ url: 'https://github.com/acme/app/issues/7', title: 'Offline mode', missing: 'an assignee and a Target date or Week' }],
+  },
 };
 
 export const people: readonly PersonVM[] = [
-  { id: 'p1', name: 'Ali', isArchived: false },
-  { id: 'p2', name: 'Grace', isArchived: false },
-  { id: 'p9', name: 'Former Dev', isArchived: true },
+  { id: 'p1', name: 'Ali', githubLogin: 'ali-dev', isArchived: false },
+  { id: 'p2', name: 'Grace', githubLogin: '', isArchived: false },
+  { id: 'p9', name: 'Former Dev', githubLogin: '', isArchived: true },
 ];
 
 export const pullRequestRows: readonly PullRequestRowVM[] = [

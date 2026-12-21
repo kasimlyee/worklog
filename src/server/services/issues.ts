@@ -9,6 +9,7 @@ import type { NamedRef } from '#src/server/repositories/entries.ts';
 import {
   deleteIssueRow, insertIssue, selectIssues, updateIssueRow, updateIssueStatus, type IssueRow,
 } from '#src/server/repositories/issues.ts';
+import { refuseIfFromGithub } from './github-rows.ts';
 import { invalid, notFound, parseInput, type ServiceResult } from './errors.ts';
 import { idList, isUuid, oneOf, optionalId, optionalText, optionalWebUrl, requiredDate, requiredText } from './fields.ts';
 import { toPullRequest, type PullRequest } from './pull-requests.ts';
@@ -111,6 +112,10 @@ export async function updateIssue(db: Db, projectId: string, issueId: string, in
   if (!isUuid(issueId)) {
     return notFound;
   }
+  const fromGithub = await refuseIfFromGithub(db, 'issues', issueId);
+  if (fromGithub !== null) {
+    return fromGithub;
+  }
   const valid = await validIssue(db, projectId, input);
   if (!valid.ok) {
     return valid;
@@ -130,6 +135,10 @@ export async function setIssueStatus(db: Db, projectId: string, issueId: string,
   if (!isUuid(issueId)) {
     return notFound;
   }
+  const fromGithub = await refuseIfFromGithub(db, 'issues', issueId);
+  if (fromGithub !== null) {
+    return fromGithub;
+  }
   const parsed = parseInput(statusInput, input);
   if (!parsed.ok) {
     return parsed;
@@ -142,6 +151,10 @@ export async function setIssueStatus(db: Db, projectId: string, issueId: string,
 export async function deleteIssue(db: Db, projectId: string, issueId: string): Promise<ServiceResult<null>> {
   if (!isUuid(issueId)) {
     return notFound;
+  }
+  const fromGithub = await refuseIfFromGithub(db, 'issues', issueId);
+  if (fromGithub !== null) {
+    return fromGithub;
   }
   return (await deleteIssueRow(db, projectId, issueId)) ? ok(null) : notFound;
 }

@@ -44,6 +44,7 @@ Environment variables (Site configuration → Environment variables):
 | `ALLOWED_GITHUB_USER_ID` | your numeric id |
 | `GITHUB_PR_TOKEN` | from step 3 — mark as secret |
 | `GITHUB_ALLOWED_ORGS` | e.g. `suds-tech` (comma-separated) |
+| `GITHUB_SYNC_SECRET` | optional, at least 32 random characters — mark as secret. Turns on the 10-minute GitHub sync (`07-github-sync.md`). The token then also needs organisation **Projects: read** and repository **Issues: read**. |
 | `REPORT_AUTHOR_NAME` | your name as it should appear on reports |
 
 Never set `GITHUB_API_URL` in production. Never prefix anything with `NEXT_PUBLIC_`.

@@ -1,7 +1,7 @@
 import { AppLink as Link } from './app-link.tsx';
 import type { FormAction, PlainAction } from '#src/ui/view-models/forms.ts';
 import type { WorkloadVM } from '#src/ui/view-models/overview.ts';
-import type { PersonVM, PullRequestRowVM, SettingsVM } from '#src/ui/view-models/settings.ts';
+import type { GithubSettingsVM, PersonVM, PullRequestRowVM, SettingsVM } from '#src/ui/view-models/settings.ts';
 import { ActionButton } from './action-button.tsx';
 import { AreaReorder } from './area-reorder.tsx';
 import { ConfirmDialog } from './confirm-dialog.tsx';
@@ -22,6 +22,8 @@ export function SettingsScreen({
   setAreaArchived,
   reorderAreas,
   setProjectArchived,
+  linkGithub,
+  syncGithub,
 }: {
   readonly vm: SettingsVM;
   readonly updateProject: FormAction;
@@ -30,6 +32,8 @@ export function SettingsScreen({
   readonly setAreaArchived: PlainAction;
   readonly reorderAreas: FormAction;
   readonly setProjectArchived: PlainAction;
+  readonly linkGithub: FormAction;
+  readonly syncGithub: FormAction;
 }): React.JSX.Element {
   const active = vm.areas.filter((area) => !area.isArchived);
   const archived = vm.areas.filter((area) => area.isArchived);
@@ -101,6 +105,7 @@ export function SettingsScreen({
           </>
         )}
       </Section>
+      <GithubSection github={vm.github} link={linkGithub} sync={syncGithub} />
       <Section title={vm.project.isArchived ? 'Restore project' : 'Archive project'}>
         {vm.project.isArchived ? (
           <ActionButton action={setProjectArchived} label="Restore project" fields={{ archived: 'false' }} />
@@ -119,6 +124,58 @@ export function SettingsScreen({
         )}
       </Section>
     </div>
+  );
+}
+
+/**
+ * BR-51…BR-56: the GitHub Project this project copies its work from, the last sync, and the
+ * open issues waiting for an assignee or a date before they can be copied.
+ */
+function GithubSection({
+  github,
+  link,
+  sync,
+}: {
+  readonly github: GithubSettingsVM;
+  readonly link: FormAction;
+  readonly sync: FormAction;
+}): React.JSX.Element {
+  return (
+    <Section title="GitHub">
+      <p className="mb-3 text-sm text-muted">
+        Issues, plans and merged pull requests come from this GitHub Project and are read-only here. Change them on GitHub. Leave every
+        field empty to stop following it.
+      </p>
+      <ActionForm action={link} submitLabel="Save GitHub settings" label="GitHub Project">
+        <TextField name="githubOwner" label="Organisation" defaultValue={github.owner} maxLength={39} placeholder="Syntrix-Tech-Ltd" />
+        <TextField name="githubProjectNumber" label="Project number" defaultValue={github.projectNumber} maxLength={6} hint="The number in the project’s address." />
+        <TextField name="githubSince" label="Copy work from" type="date" defaultValue={github.since} hint="Merged pull requests and closed issues before this day are not copied." />
+      </ActionForm>
+      {github.isLinked ? (
+        <div className="mt-4">
+          <ActionForm action={sync} submitLabel="Sync now" pendingLabel="Syncing…" label="Sync with GitHub" submitVariant="secondary">
+            <p className="text-sm text-muted">
+              {github.lastRun === null
+                ? 'Not synced yet. It also runs on its own every 10 minutes.'
+                : `Last sync ${github.lastRun.when}: ${github.lastRun.outcome === 'failed' ? `failed. ${github.lastRun.error}` : github.lastRun.summary}.`}
+            </p>
+          </ActionForm>
+        </div>
+      ) : null}
+      {github.waiting.length === 0 ? null : (
+        <>
+          <h3 className={styles.dayHeading}>Waiting on GitHub ({github.waiting.length})</h3>
+          <p className="mb-2 text-sm text-muted">Open issues are copied once they have an assignee and a Target date or Week.</p>
+          <ul className="space-y-1 text-sm">
+            {github.waiting.map((item) => (
+              <li key={item.url}>
+                <ExternalLink href={item.url}>{item.title}</ExternalLink> <span className="text-muted">needs {item.missing}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Section>
   );
 }
 
@@ -202,7 +259,7 @@ export function PeopleScreen({
               <caption className="visually-hidden">People</caption>
               <thead>
                 <tr>
-                  <th scope="col">Name</th>
+                  <th scope="col">Name and GitHub login</th>
                   <th scope="col" className="w-0">
                     <span className="visually-hidden">Actions</span>
                   </th>
@@ -212,9 +269,17 @@ export function PeopleScreen({
                 {active.map((person) => (
                   <tr key={person.id}>
                     <td>
-                      <ActionForm action={rename} submitLabel="Rename" label={`Rename ${person.name}`} layout="row" submitVariant="secondary">
+                      <ActionForm action={rename} submitLabel="Save" label={`Edit ${person.name}`} layout="row" submitVariant="secondary">
                         <HiddenField name="personId" value={person.id} />
                         <TextField name="name" label="Name" hideLabel defaultValue={person.name} required maxLength={80} />
+                        <TextField
+                          name="githubLogin"
+                          label={`GitHub login of ${person.name}`}
+                          hideLabel
+                          defaultValue={person.githubLogin}
+                          maxLength={39}
+                          placeholder="GitHub login"
+                        />
                       </ActionForm>
                     </td>
                     <td className="text-right">

@@ -8,8 +8,10 @@ import {
   type EntryIssueRow, type EntryLinks, type EntryPlanItemRow, type EntryRow, type EntryValues, type IssueLink, type NamedRef, type PlanItemLink,
 } from '#src/server/repositories/entries.ts';
 import { completeIssuePlanItems, completePlanItemIfOpen } from '#src/server/repositories/plans.ts';
+import { isFromGithub } from '#src/server/repositories/github-sync.ts';
 import { resolveIssueIfOpen } from '#src/server/repositories/issues.ts';
 import { invalid, notFound, parseInput, type ServiceResult } from './errors.ts';
+import { refuseIfFromGithub } from './github-rows.ts';
 import { idList, isUuid, optionalId, optionalText, requiredDate, requiredText } from './fields.ts';
 import { resolvePullRequest, toPullRequest, type PullRequest, type PullRequestDeps } from './pull-requests.ts';
 import { referenceErrors } from './references.ts';
@@ -123,6 +125,21 @@ async function validateEntry(deps: PullRequestDeps, projectId: string, input: un
   if (Object.keys(refErrors).length > 0) {
     return invalid(refErrors);
   }
+  // BR-53: GitHub closes the work copied from it; a quick log can mention it, not close it.
+  const githubErrors: Record<string, string> = {};
+  for (const link of issues) {
+    if (link.resolves && (await isFromGithub(deps.db, 'issues', link.issueId))) {
+      githubErrors[issueField(link.issueId, 'resolves')] = 'GitHub closes this issue when the pull request that fixes it merges.';
+    }
+  }
+  for (const link of planItems) {
+    if (link.completes && (await isFromGithub(deps.db, 'planItems', link.planItemId))) {
+      githubErrors[planItemField(link.planItemId)] = 'GitHub finishes this item when its issue closes.';
+    }
+  }
+  if (Object.keys(githubErrors).length > 0) {
+    return invalid(githubErrors);
+  }
   const pullRequestIds: string[] = [];
   for (const url of urls) {
     const pr = await resolvePullRequest(deps, projectId, url, 'prUrls');
@@ -142,7 +159,7 @@ async function validateEntry(deps: PullRequestDeps, projectId: string, input: un
  * request. Work already closed keeps its closure; unticking never reopens (reopen explicitly).
  * BR-39: finishing a plan item made from an issue resolves that issue too.
  */
-async function applyClosures(db: Db, projectId: string, values: EntryValues, links: EntryLinks): Promise<void> {
+export async function applyClosures(db: Db, projectId: string, values: EntryValues, links: EntryLinks): Promise<void> {
   const byPr = links.pullRequestIds[0] ?? null;
   for (const link of links.issues) {
     if (link.resolves) {
@@ -188,6 +205,10 @@ export async function updateEntry(
   if (!isUuid(entryId)) {
     return notFound;
   }
+  const fromGithub = await refuseIfFromGithub(deps.db, 'entries', entryId);
+  if (fromGithub !== null) {
+    return fromGithub;
+  }
   const valid = await validateEntry(deps, projectId, input);
   if (!valid.ok) {
     return valid;
@@ -207,6 +228,10 @@ export async function updateEntry(
 export async function deleteEntry(db: Db, projectId: string, entryId: string): Promise<ServiceResult<null>> {
   if (!isUuid(entryId)) {
     return notFound;
+  }
+  const fromGithub = await refuseIfFromGithub(db, 'entries', entryId);
+  if (fromGithub !== null) {
+    return fromGithub;
   }
   return (await deleteEntryRow(db, projectId, entryId)) ? ok(null) : notFound;
 }

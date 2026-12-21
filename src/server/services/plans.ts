@@ -14,6 +14,7 @@ import {
   updatePlanItemRow, updatePlanItemStatus, type MoveRow, type PlanItemRow,
 } from '#src/server/repositories/plans.ts';
 import { invalid, notFound, parseInput, type ServiceResult } from './errors.ts';
+import { refuseIfFromGithub } from './github-rows.ts';
 import { idList, isUuid, oneOf, optionalId, requiredDate, requiredText, optionalText } from './fields.ts';
 import { referenceErrors } from './references.ts';
 
@@ -152,6 +153,10 @@ export async function updatePlanItem(db: Db, projectId: string, itemId: string, 
   if (!isUuid(itemId)) {
     return notFound;
   }
+  const fromGithub = await refuseIfFromGithub(db, 'planItems', itemId);
+  if (fromGithub !== null) {
+    return fromGithub;
+  }
   const parsed = parseInput(updateInput, input);
   if (!parsed.ok) {
     return parsed;
@@ -180,6 +185,10 @@ export async function setPlanItemStatus(
   if (!isUuid(itemId)) {
     return notFound;
   }
+  const fromGithub = await refuseIfFromGithub(db, 'planItems', itemId);
+  if (fromGithub !== null) {
+    return fromGithub;
+  }
   const parsed = parseInput(statusInput, input);
   if (!parsed.ok) {
     return parsed;
@@ -197,6 +206,10 @@ const moveInput = z.object({ dueDate: requiredDate('New due date') });
 export async function movePlanItem(db: Db, projectId: string, itemId: string, input: unknown): Promise<ServiceResult<{ readonly id: string }>> {
   if (!isUuid(itemId)) {
     return notFound;
+  }
+  const fromGithub = await refuseIfFromGithub(db, 'planItems', itemId);
+  if (fromGithub !== null) {
+    return fromGithub;
   }
   const parsed = parseInput(moveInput, input);
   if (!parsed.ok) {
@@ -228,6 +241,10 @@ export async function movePlanItem(db: Db, projectId: string, itemId: string, in
 export async function deletePlanItem(db: Db, projectId: string, itemId: string): Promise<ServiceResult<null>> {
   if (!isUuid(itemId)) {
     return notFound;
+  }
+  const fromGithub = await refuseIfFromGithub(db, 'planItems', itemId);
+  if (fromGithub !== null) {
+    return fromGithub;
   }
   return (await deletePlanItemRow(db, projectId, itemId)) ? ok(null) : notFound;
 }

@@ -47,6 +47,7 @@ See [`docs/02-architecture.md`](docs/02-architecture.md) for the reasoning behin
 | [`docs/04-delivery-phases.md`](docs/04-delivery-phases.md) | The four build phases with exit criteria |
 | [`docs/05-test-report.md`](docs/05-test-report.md) | Results of every suite and accepted exceptions |
 | [`docs/06-deployment.md`](docs/06-deployment.md) | Neon, GitHub and Netlify setup, step by step |
+| [`docs/07-github-sync.md`](docs/07-github-sync.md) | How work is copied from GitHub Projects, issues and pull requests |
 
 ## Local setup
 

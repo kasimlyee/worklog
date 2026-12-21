@@ -32,6 +32,10 @@ export type ProjectsTable = {
   name: string;
   description: Generated<string>;
   archivedAt: Timestamp | null;
+  /** BR-51: the GitHub Project this project follows, and the first day copied from it. */
+  githubOwner: string | null;
+  githubProjectNumber: number | null;
+  githubSince: DateColumn | null;
   createdAt: CreatedAt;
   updatedAt: Timestamp;
 };
@@ -48,6 +52,8 @@ export type AreasTable = {
 export type PeopleTable = {
   id: Generated<string>;
   name: string;
+  /** BR-52 */
+  githubLogin: Generated<string | null>;
   archivedAt: Timestamp | null;
   createdAt: CreatedAt;
 };
@@ -77,6 +83,8 @@ export type IssuesTable = {
   assignedOn: DateColumn;
   deadline: DateColumn;
   resolvedOn: DateColumn | null;
+  /** BR-53: set on issues copied from GitHub, which are read-only here. */
+  githubId: Generated<string | null>;
   createdAt: CreatedAt;
   updatedAt: Timestamp;
 };
@@ -107,6 +115,8 @@ export type PlanItemsTable = {
   dueDate: DateColumn;
   completedOn: DateColumn | null;
   position: Generated<number>;
+  /** BR-53 */
+  githubId: Generated<string | null>;
   createdAt: CreatedAt;
   updatedAt: Timestamp;
 };
@@ -135,6 +145,8 @@ export type EntriesTable = {
   pullRequestId: string | null;
   planItemId: string | null;
   issueId: string | null;
+  /** BR-53 */
+  githubId: Generated<string | null>;
   createdAt: CreatedAt;
   updatedAt: Timestamp;
 };
@@ -218,6 +230,21 @@ export type ReportNotesTable = {
   updatedAt: Timestamp;
 };
 
+/** BR-56: one run of the GitHub sync for a project. */
+export type GithubSyncRunsTable = {
+  id: Generated<string>;
+  projectId: string;
+  startedAt: Generated<Date>;
+  finishedAt: Timestamp | null;
+  outcome: 'ok' | 'failed' | null;
+  counts: ColumnType<Record<string, number>, string | undefined, string>;
+  waiting: ColumnType<readonly GithubWaitingItem[], string | undefined, string>;
+  error: string | null;
+};
+
+/** An open GitHub issue not copied yet, and what it lacks (BR-54). */
+export type GithubWaitingItem = { readonly url: string; readonly title: string; readonly missing: readonly string[] };
+
 export type Database = {
   sessions: SessionsTable;
   projects: ProjectsTable;
@@ -240,6 +267,7 @@ export type Database = {
   notes: NotesTable;
   noteLinks: NoteLinksTable;
   reportNotes: ReportNotesTable;
+  githubSyncRuns: GithubSyncRunsTable;
 };
 
 type ColumnSpec = { readonly type: string; readonly nullable: boolean };
@@ -262,25 +290,28 @@ const userEnum = (nullable = false): ColumnSpec => ({ type: 'USER-DEFINED', null
 
 export const schemaContract = {
   sessions: { tokenHash: { type: 'bytea', nullable: false }, githubUserId: { type: 'bigint', nullable: false }, createdAt: tz, expiresAt: tz },
-  projects: { id: uuid, slug: text, name: text, description: text, archivedAt: tzNull, createdAt: tz, updatedAt: tz },
+  projects: {
+    id: uuid, slug: text, name: text, description: text, archivedAt: tzNull,
+    githubOwner: textNull, githubProjectNumber: { type: 'integer', nullable: true }, githubSince: dateNull, createdAt: tz, updatedAt: tz,
+  },
   areas: { id: uuid, projectId: uuid, name: text, position: int, archivedAt: tzNull, createdAt: tz },
-  people: { id: uuid, name: text, archivedAt: tzNull, createdAt: tz },
+  people: { id: uuid, name: text, githubLogin: textNull, archivedAt: tzNull, createdAt: tz },
   pullRequests: { id: uuid, projectId: uuid, owner: text, repo: text, number: int, title: text, state: userEnum(), fetchedAt: tz, createdAt: tz },
   issues: {
     id: uuid, projectId: uuid, areaId: uuidNull, resolvedByPrId: uuidNull, title: text, description: text, externalUrl: textNull,
-    status: userEnum(), priority: userEnum(), assignedOn: date, deadline: date, resolvedOn: dateNull, createdAt: tz, updatedAt: tz,
+    status: userEnum(), priority: userEnum(), assignedOn: date, deadline: date, resolvedOn: dateNull, githubId: textNull, createdAt: tz, updatedAt: tz,
   },
   issueAssignees: { issueId: uuid, personId: uuid },
   plans: { id: uuid, projectId: uuid, horizon: userEnum(), periodStart: date, createdAt: tz },
   planItems: {
     id: uuid, projectId: uuid, planId: uuid, areaId: uuidNull, issueId: uuidNull, title: text, description: text, status: userEnum(),
-    dueDate: date, completedOn: dateNull, position: int, createdAt: tz, updatedAt: tz,
+    dueDate: date, completedOn: dateNull, position: int, githubId: textNull, createdAt: tz, updatedAt: tz,
   },
   planItemAssignees: { planItemId: uuid, personId: uuid },
   planItemMoves: { id: uuid, planItemId: uuid, fromPlanId: uuid, toPlanId: uuid, fromDue: date, toDue: date, movedAt: tz },
   entries: {
     id: uuid, projectId: uuid, workDate: date, description: text, areaId: uuidNull, pullRequestId: uuidNull,
-    planItemId: uuidNull, issueId: uuidNull, createdAt: tz, updatedAt: tz,
+    planItemId: uuidNull, issueId: uuidNull, githubId: textNull, createdAt: tz, updatedAt: tz,
   },
   entryPeople: { entryId: uuid, personId: uuid },
   entryIssues: { projectId: uuid, entryId: uuid, issueId: uuid, summary: text, cause: text, fix: text, resolves: { type: 'boolean', nullable: false } },
@@ -294,4 +325,8 @@ export const schemaContract = {
   notes: { id: uuid, projectId: uuid, releaseId: uuidNull, pullRequestId: uuidNull, title: text, body: text, createdAt: tz, updatedAt: tz },
   noteLinks: { id: uuid, noteId: uuid, label: text, url: text, position: int },
   reportNotes: { projectId: uuid, kind: userEnum(), periodStart: date, body: text, updatedAt: tz },
+  githubSyncRuns: {
+    id: uuid, projectId: uuid, startedAt: tz, finishedAt: tzNull, outcome: textNull,
+    counts: { type: 'jsonb', nullable: false }, waiting: { type: 'jsonb', nullable: false }, error: textNull,
+  },
 } as const satisfies { readonly [T in keyof Database]: { readonly [C in keyof Database[T]]-?: ColumnSpec } };

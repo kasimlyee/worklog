@@ -4,6 +4,8 @@ import type { Db } from '#src/server/db/client.ts';
 import { today as todayIn, type IsoDate } from '#src/server/domain/calendar.ts';
 import { env } from '#src/server/env.ts';
 import { createGitHubClient } from '#src/server/github/client.ts';
+import { createWorkClient } from '#src/server/github/work.ts';
+import type { SyncDeps } from '#src/server/services/github-sync.ts';
 import type { PullRequestDeps } from '#src/server/services/pull-requests.ts';
 
 /** BR-02: today in the app time zone, from the real clock. */
@@ -20,6 +22,21 @@ export function appPullRequestDeps(): PullRequestDeps {
     allowedOrgs: config.GITHUB_ALLOWED_ORGS,
     now: () => new Date(),
   };
+}
+
+/** BR-51: the GitHub sync, wired to the real database and GitHub (read-only token). */
+export function appSyncDeps(): SyncDeps {
+  const config = env();
+  return {
+    db: appDb(),
+    work: createWorkClient({ fetch, apiUrl: config.GITHUB_API_URL, token: config.GITHUB_PR_TOKEN }),
+    timeZone: config.APP_TIME_ZONE,
+    now: () => new Date(),
+  };
+}
+
+export function appAllowedOrgs(): readonly string[] {
+  return env().GITHUB_ALLOWED_ORGS;
 }
 
 /** The application database handle, for passing to services (adapters never query it). */

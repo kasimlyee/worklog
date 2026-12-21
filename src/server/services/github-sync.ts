@@ -1,0 +1,542 @@
+import 'server-only';
+import * as z from 'zod';
+import { ok, type Result } from '#src/lib/result.ts';
+import type { Db } from '#src/server/db/client.ts';
+import { isUniqueViolation } from '#src/server/db/errors.ts';
+import type { GithubWaitingItem, IssueStatus } from '#src/server/db/types.ts';
+import {
+  closingRefs, dayOf, deadlineOf, isPromotion, issueKey, issueRefFromUrl, missingFor, planStatusOf, priorityOf,
+  scheduleOf, summaryOf, workNotesOf, type GitHubIssue, type GitHubPullRequest,
+} from '#src/server/domain/github-work.ts';
+import type { GitHubErrorCode } from '#src/server/github/client.ts';
+import type { WorkClient } from '#src/server/github/work.ts';
+import { insertEntry, type IssueLink } from '#src/server/repositories/entries.ts';
+import {
+  finishSyncRun, insertPersonForLogin, insertSyncRun, selectEntryByGithubId, selectIssueArea, selectIssueAssigneeIds,
+  selectIssueAssigneeLogins, selectIssueDates, selectIssueForGithub, selectIssuesByUrl, selectLinkedProjects, selectPeopleLogins,
+  selectLatestSyncRun, selectPlanItemAssigneeIds, selectPlanItemByGithubId, setEntryGithubId, setIssueGithubId, setPlanItemGithub,
+  updateProjectGithub, type LinkedProject, type SyncRunRow,
+} from '#src/server/repositories/github-sync.ts';
+import { insertIssue, updateIssueRow, updateIssueStatus } from '#src/server/repositories/issues.ts';
+import { getOrCreatePlan, insertPlanItem, moveItem, updatePlanItemRow, updatePlanItemStatus } from '#src/server/repositories/plans.ts';
+import { insertArea, selectAreas, selectProject } from '#src/server/repositories/projects.ts';
+import { insertPullRequest, selectPullRequestByRef } from '#src/server/repositories/pull-requests.ts';
+import { applyClosures } from './entries.ts';
+import { invalid, notFound, parseInput, type ServiceResult } from './errors.ts';
+import { isUuid, optionalDate } from './fields.ts';
+import { gitHubMessage } from './pull-requests.ts';
+
+/*
+ * BR-51…BR-56: GitHub holds the work and notd copies it. Each run reads the project's
+ * GitHub Project and the pull requests merged in its repositories since `githubSince`,
+ * then, in one transaction, brings notd's issues, plan items and log entries in line.
+ * Copied rows keep their GitHub id and are read-only here. Nothing is written to GitHub.
+ */
+
+export type SyncDeps = {
+  readonly db: Db;
+  readonly work: WorkClient;
+  readonly timeZone: string;
+  readonly now: () => Date;
+};
+
+export type SyncCounts = {
+  readonly issuesAdded: number;
+  readonly issuesUpdated: number;
+  readonly planItemsAdded: number;
+  readonly planItemsMoved: number;
+  readonly entriesAdded: number;
+  readonly issuesClosed: number;
+  readonly waiting: number;
+};
+
+export type SyncSummary = { readonly project: string; readonly counts: SyncCounts; readonly waiting: readonly GithubWaitingItem[] };
+
+type MutableCounts = { -readonly [K in keyof SyncCounts]: number };
+
+const issueTitleLimit = 200;
+const planTitleLimit = 300;
+const prTitleLimit = 500;
+const entryLimit = 2000;
+
+/** The text, or the fallback when the text is blank. */
+const orElse = (text: string, fallback: string): string => (text.trim() === '' ? fallback : text.trim());
+const clip = (text: string, limit: number): string => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
+const issueUrl = (owner: string, repo: string, number: number): string => `https://github.com/${owner}/${repo}/issues/${String(number)}`;
+
+/** Thrown inside the transaction to undo a dry run after counting. */
+class DryRun extends Error {
+  readonly summary: SyncSummary;
+  constructor(summary: SyncSummary) {
+    super('dry run');
+    this.summary = summary;
+  }
+}
+
+/** Run inside one transaction: everything a sync writes for one project. */
+class ProjectSync {
+  readonly counts: MutableCounts = {
+    issuesAdded: 0, issuesUpdated: 0, planItemsAdded: 0, planItemsMoved: 0, entriesAdded: 0, issuesClosed: 0, waiting: 0,
+  };
+  readonly waiting: GithubWaitingItem[] = [];
+  private readonly people = new Map<string, string>();
+  private readonly areas = new Map<string, Map<string, string>>();
+
+  private readonly trx: Db;
+  private readonly project: LinkedProject;
+  private readonly timeZone: string;
+  private readonly now: Date;
+
+  constructor(trx: Db, project: LinkedProject, timeZone: string, now: Date) {
+    this.trx = trx;
+    this.project = project;
+    this.timeZone = timeZone;
+    this.now = now;
+  }
+
+  async loadPeople(): Promise<void> {
+    for (const person of await selectPeopleLogins(this.trx)) {
+      if (person.githubLogin !== null) {
+        this.people.set(person.githubLogin.toLowerCase(), person.id);
+      }
+    }
+  }
+
+  /** BR-52: the person behind a login; a new person (named by the login) when nobody has it. */
+  async person(login: string): Promise<string> {
+    const key = login.toLowerCase();
+    const known = this.people.get(key);
+    if (known !== undefined) {
+      return known;
+    }
+    const id = await insertPersonForLogin(this.trx, login);
+    this.people.set(key, id);
+    return id;
+  }
+
+  async peopleOf(logins: readonly string[]): Promise<string[]> {
+    const ids: string[] = [];
+    for (const login of logins) {
+      ids.push(await this.person(login));
+    }
+    return [...new Set(ids)];
+  }
+
+  /** The project's area with this name (FE, BE, General), created when it does not exist yet. */
+  async area(projectId: string, name: string | null): Promise<string | null> {
+    if (name === null || name.trim() === '') {
+      return null;
+    }
+    let byName = this.areas.get(projectId);
+    if (byName === undefined) {
+      byName = new Map((await selectAreas(this.trx, projectId, true)).map((area) => [area.name.toLowerCase(), area.id]));
+      this.areas.set(projectId, byName);
+    }
+    const key = name.trim().toLowerCase();
+    const known = byName.get(key);
+    if (known !== undefined) {
+      return known;
+    }
+    const created = await insertArea(this.trx, projectId, clip(name.trim(), 60));
+    byName.set(key, created.id);
+    return created.id;
+  }
+
+  /** BR-53, BR-54: one GitHub issue into notd's issues and plans. */
+  async issue(issue: GitHubIssue, prAuthor: string | undefined): Promise<void> {
+    const existing = await selectIssueForGithub(this.trx, issue.id, issue.url);
+    const closedOn = issue.closedAt === null ? null : dayOf(issue.closedAt, this.timeZone);
+    if (existing === undefined) {
+      if (issue.open) {
+        const missing = missingFor(issue);
+        if (missing.length > 0) {
+          this.waiting.push({ url: issue.url, title: clip(issue.title, issueTitleLimit), missing });
+          this.counts.waiting += 1;
+          return;
+        }
+      } else if (closedOn === null || closedOn < this.project.githubSince) {
+        return; // Finished before notd followed GitHub: history it never had.
+      }
+    }
+    const projectId = existing?.projectId ?? this.project.id;
+    const logins = issue.assignees.length > 0 ? issue.assignees : prAuthor === undefined ? [] : [prAuthor];
+    const personIds = await this.peopleOf(logins);
+    const createdOn = dayOf(issue.createdAt, this.timeZone);
+    const deadline = deadlineOf(issue.fields) ?? closedOn;
+    const values = {
+      title: clip(orElse(issue.title, `${issue.repo}#${String(issue.number)}`), issueTitleLimit),
+      description: summaryOf(issue.body),
+      priority: priorityOf(issue.fields),
+      externalUrl: issue.url,
+      areaId: await this.area(projectId, issue.fields.area),
+    };
+
+    let issueId: string;
+    let status: IssueStatus;
+    if (existing === undefined) {
+      if (deadline === null || personIds.length === 0) {
+        return; // A closed issue with nobody on it and no date: nothing to report it under.
+      }
+      const assignedOn = (issue.fields.startDate ?? createdOn) <= deadline ? (issue.fields.startDate ?? createdOn) : deadline;
+      issueId = await insertIssue(this.trx, projectId, { ...values, assignedOn, deadline }, personIds);
+      await setIssueGithubId(this.trx, issueId, issue.id);
+      status = 'open';
+      this.counts.issuesAdded += 1;
+    } else {
+      issueId = existing.id;
+      status = existing.status;
+      if (existing.githubId === null) {
+        await setIssueGithubId(this.trx, issueId, issue.id);
+      }
+      const current = await selectIssueDates(this.trx, issueId);
+      const newDeadline = deadlineOf(issue.fields) ?? current.deadline;
+      const startOn = issue.fields.startDate ?? current.assignedOn;
+      const keepPeople = personIds.length > 0 ? personIds : await selectIssueAssigneeIds(this.trx, issueId);
+      await updateIssueRow(
+        this.trx,
+        projectId,
+        issueId,
+        { ...values, assignedOn: startOn <= newDeadline ? startOn : newDeadline, deadline: newDeadline },
+        keepPeople,
+      );
+      this.counts.issuesUpdated += 1;
+    }
+
+    // GitHub decides whether it is open: a reopened issue reopens here too.
+    if (issue.open) {
+      const wanted: IssueStatus = planStatusOf(issue.fields) === 'planned' ? 'open' : 'in_progress';
+      if (status !== wanted) {
+        await updateIssueStatus(this.trx, projectId, issueId, { status: wanted, resolvedOn: null, resolvedByPrId: null });
+      }
+    }
+    // Work finished before notd followed GitHub keeps the plans it had: no new items in past weeks.
+    if (issue.open || (closedOn !== null && closedOn >= this.project.githubSince)) {
+      await this.planItem(issue, projectId, issueId, values.title, values.description, values.areaId, personIds);
+    }
+  }
+
+  /** BR-53: the issue's place in the day or week plan, from its Week or Target date. */
+  private async planItem(
+    issue: GitHubIssue,
+    projectId: string,
+    issueId: string,
+    title: string,
+    description: string,
+    areaId: string | null,
+    personIds: readonly string[],
+  ): Promise<void> {
+    const schedule = scheduleOf(issue.fields);
+    const existing = await selectPlanItemByGithubId(this.trx, issue.id);
+    if (schedule === null) {
+      return; // Unscheduled: an item it already has stays where it was.
+    }
+    const plan = await getOrCreatePlan(this.trx, projectId, schedule.horizon, schedule.periodStart);
+    const values = { title: clip(title, planTitleLimit), description, areaId, issueId };
+    if (existing === undefined) {
+      const itemId = await insertPlanItem(this.trx, projectId, plan.id, { ...values, dueDate: schedule.dueDate }, personIds);
+      await setPlanItemGithub(this.trx, itemId, issue.id, planStatusOf(issue.fields));
+      this.counts.planItemsAdded += 1;
+      return;
+    }
+    if (existing.planId !== plan.id || existing.dueDate !== schedule.dueDate) {
+      await moveItem(this.trx, projectId, existing.id, {
+        fromPlanId: existing.planId, toPlanId: plan.id, fromDue: existing.dueDate, toDue: schedule.dueDate,
+      });
+      this.counts.planItemsMoved += 1;
+    }
+    await updatePlanItemRow(this.trx, projectId, existing.id, values, personIds.length > 0 ? personIds : await selectPlanItemAssigneeIds(this.trx, existing.id));
+    if (existing.status !== 'done' && issue.open) {
+      await updatePlanItemStatus(this.trx, projectId, existing.id, planStatusOf(issue.fields), null);
+    }
+  }
+
+  /** The pull request's row in a project, added once (BR-25). */
+  private async pullRequestId(projectId: string, pr: GitHubPullRequest): Promise<string> {
+    const ref = { owner: pr.owner, repo: pr.repo, number: pr.number };
+    const inserted = await insertPullRequest(this.trx, {
+      projectId, ...ref, title: clip(orElse(pr.title, `#${String(pr.number)}`), prTitleLimit), state: 'merged', fetchedAt: this.now,
+    });
+    const row = inserted ?? (await selectPullRequestByRef(this.trx, projectId, ref));
+    if (row === undefined) {
+      throw new Error('Pull request row vanished right after creation');
+    }
+    return row.id;
+  }
+
+  /**
+   * BR-55: a merged pull request is a log entry on its merge day that fixes the issues it
+   * names. The entry goes to this project; issues it names in another project get an entry
+   * there too. Each is written once and never changed afterwards.
+   */
+  async pullRequest(pr: GitHubPullRequest): Promise<void> {
+    const named = new Map<string, string>();
+    for (const ref of closingRefs(pr.body, pr.owner, pr.repo)) {
+      named.set(issueKey(ref), issueUrl(ref.owner, ref.repo, ref.number));
+    }
+    for (const url of pr.linkedIssueUrls) {
+      const ref = issueRefFromUrl(url);
+      if (ref !== null) {
+        named.set(issueKey(ref), issueUrl(ref.owner, ref.repo, ref.number));
+      }
+    }
+    const issues = await selectIssuesByUrl(this.trx, [...named.values()]);
+    const byProject = new Map<string, string[]>();
+    for (const issue of issues) {
+      const ids = byProject.get(issue.projectId) ?? [];
+      if (!ids.includes(issue.id)) {
+        ids.push(issue.id);
+      }
+      byProject.set(issue.projectId, ids);
+    }
+    if (!byProject.has(this.project.id)) {
+      byProject.set(this.project.id, []);
+    }
+
+    const workDate = dayOf(pr.mergedAt, this.timeZone);
+    const notes = workNotesOf(pr.body);
+    for (const [projectId, issueIds] of byProject) {
+      const githubId = projectId === this.project.id ? pr.id : `${pr.id}@${projectId}`;
+      if ((await selectEntryByGithubId(this.trx, githubId)) !== undefined) {
+        continue;
+      }
+      const logins = pr.author === null ? await selectIssueAssigneeLogins(this.trx, issueIds) : [pr.author];
+      const personIds = await this.peopleOf(logins);
+      if (personIds.length === 0) {
+        continue; // A bot's change nobody is assigned to: not anyone's work.
+      }
+      const noteLines = (
+        [['Issue', notes.summary], ['Cause', notes.cause], ['Fix', notes.fix]] as const
+      ).flatMap(([label, text]) => (text === '' ? [] : [`${label}: ${text}`]));
+      const description = clip(
+        issueIds.length === 0 && noteLines.length > 0
+          ? `${orElse(pr.title, `#${String(pr.number)}`)}\n${noteLines.join('\n')}`
+          : orElse(pr.title, `#${String(pr.number)}`),
+        entryLimit,
+      );
+      const links: IssueLink[] = issueIds.map((issueId) => ({ issueId, ...notes, resolves: true }));
+      const values = { workDate, description, areaId: await this.firstIssueArea(issueIds) };
+      const entryLinks = { personIds, pullRequestIds: [await this.pullRequestId(projectId, pr)], planItems: [], issues: links };
+      const entryId = await insertEntry(this.trx, projectId, values, entryLinks);
+      await setEntryGithubId(this.trx, entryId, githubId);
+      await applyClosures(this.trx, projectId, values, entryLinks);
+      this.counts.entriesAdded += 1;
+      this.counts.issuesClosed += links.length;
+    }
+  }
+
+  private async firstIssueArea(issueIds: readonly string[]): Promise<string | null> {
+    const first = issueIds[0];
+    return first === undefined ? null : await selectIssueArea(this.trx, first);
+  }
+
+  /**
+   * BR-55: an issue closed on GitHub that no merged pull request finished is closed here by a
+   * log entry on the day it was closed, by its assignees.
+   */
+  async closedWithoutPullRequest(issue: GitHubIssue): Promise<void> {
+    if (issue.open || issue.closedAt === null) {
+      return;
+    }
+    const copied = await selectIssueForGithub(this.trx, issue.id, issue.url);
+    if (copied === undefined || copied.status === 'resolved') {
+      return;
+    }
+    const personIds = await this.peopleOf(issue.assignees);
+    const finalIds = personIds.length > 0 ? personIds : await selectIssueAssigneeIds(this.trx, copied.id);
+    if (finalIds.length === 0) {
+      return;
+    }
+    const githubId = `closed:${issue.id}`;
+    if ((await selectEntryByGithubId(this.trx, githubId)) !== undefined) {
+      return;
+    }
+    const values = {
+      workDate: dayOf(issue.closedAt, this.timeZone),
+      description: clip(`Closed on GitHub: ${issue.title.trim()}`, entryLimit),
+      areaId: await this.firstIssueArea([copied.id]),
+    };
+    const links = { personIds: finalIds, pullRequestIds: [], planItems: [], issues: [{ issueId: copied.id, summary: '', cause: '', fix: '', resolves: true }] };
+    const entryId = await insertEntry(this.trx, copied.projectId, values, links);
+    await setEntryGithubId(this.trx, entryId, githubId);
+    await applyClosures(this.trx, copied.projectId, values, links);
+    this.counts.entriesAdded += 1;
+    this.counts.issuesClosed += 1;
+  }
+}
+
+export type SyncError = { readonly code: 'github'; readonly message: string };
+
+async function fetchWork(
+  deps: SyncDeps,
+  project: LinkedProject,
+): Promise<{ ok: true; issues: readonly GitHubIssue[]; pulls: readonly GitHubPullRequest[] } | { ok: false; code: GitHubErrorCode }> {
+  const snapshot = await deps.work.fetchProject(project.githubOwner, project.githubProjectNumber);
+  if (!snapshot.ok) {
+    return { ok: false, code: snapshot.error };
+  }
+  const pulls: GitHubPullRequest[] = [];
+  for (const repository of snapshot.value.repositories) {
+    const merged = await deps.work.fetchMergedPullRequests(repository.owner, repository.repo, project.githubSince);
+    if (!merged.ok) {
+      return { ok: false, code: merged.error };
+    }
+    pulls.push(...merged.value.filter((pr) => !isPromotion(pr)));
+  }
+  pulls.sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
+  return { ok: true, issues: snapshot.value.issues, pulls };
+}
+
+/** BR-51…BR-56: brings one project in line with its GitHub Project. `dryRun` counts and writes nothing. */
+export async function syncProject(
+  deps: SyncDeps,
+  project: LinkedProject,
+  { dryRun = false }: { readonly dryRun?: boolean } = {},
+): Promise<Result<SyncSummary, SyncError>> {
+  const runId = dryRun ? null : await insertSyncRun(deps.db, project.id);
+  const fail = async (message: string): Promise<Result<SyncSummary, SyncError>> => {
+    if (runId !== null) {
+      await finishSyncRun(deps.db, runId, { outcome: 'failed', counts: {}, waiting: [], error: message.slice(0, 1000) });
+    }
+    return { ok: false, error: { code: 'github', message } };
+  };
+
+  const work = await fetchWork(deps, project);
+  if (!work.ok) {
+    return await fail(gitHubMessage(work.code));
+  }
+  // The author of the pull request that finished an issue stands in for missing assignees.
+  const finishedBy = new Map<string, string>();
+  for (const pr of work.pulls) {
+    for (const ref of closingRefs(pr.body, pr.owner, pr.repo)) {
+      if (pr.author !== null) {
+        finishedBy.set(issueKey(ref), pr.author);
+      }
+    }
+  }
+
+  try {
+    const summary = await deps.db.transaction().execute(async (trx) => {
+      const sync = new ProjectSync(trx, project, deps.timeZone, deps.now());
+      await sync.loadPeople();
+      for (const issue of work.issues) {
+        await sync.issue(issue, finishedBy.get(issueKey(issue)));
+      }
+      for (const pr of work.pulls) {
+        await sync.pullRequest(pr);
+      }
+      for (const issue of work.issues) {
+        await sync.closedWithoutPullRequest(issue);
+      }
+      const result: SyncSummary = { project: project.name, counts: { ...sync.counts }, waiting: sync.waiting };
+      if (dryRun) {
+        throw new DryRun(result);
+      }
+      return result;
+    });
+    if (runId !== null) {
+      await finishSyncRun(deps.db, runId, { outcome: 'ok', counts: summary.counts, waiting: summary.waiting, error: null });
+    }
+    return ok(summary);
+  } catch (error) {
+    if (error instanceof DryRun) {
+      return ok(error.summary);
+    }
+    return await fail(error instanceof Error ? error.message : 'The sync failed.');
+  }
+}
+
+/** Every project that follows a GitHub Project, one after another (or just one). */
+export async function syncProjects(
+  deps: SyncDeps,
+  options: { readonly projectId?: string; readonly dryRun?: boolean } = {},
+): Promise<readonly Result<SyncSummary, SyncError>[]> {
+  const results: Result<SyncSummary, SyncError>[] = [];
+  for (const project of await selectLinkedProjects(deps.db, options.projectId)) {
+    results.push(await syncProject(deps, project, { dryRun: options.dryRun ?? false }));
+  }
+  return results;
+}
+
+const linkInput = z.object({
+  githubOwner: z
+    .string()
+    .trim()
+    .max(39, 'A GitHub organisation name is at most 39 characters.')
+    .regex(/^[A-Za-z0-9-]*$/, 'Letters, digits and dashes only.'),
+  githubProjectNumber: z
+    .string()
+    .trim()
+    .regex(/^\d{0,6}$/, 'The number in the project’s address, e.g. 3.'),
+  githubSince: optionalDate('Copy work from'),
+});
+
+/**
+ * BR-51: link a project to a GitHub Project (organisation, number, first day to copy), or
+ * unlink it by leaving all three empty. The organisation must be one notd may read.
+ */
+export async function linkGithubProject(
+  db: Db,
+  allowedOrgs: readonly string[],
+  projectId: string,
+  input: unknown,
+): Promise<ServiceResult<{ readonly id: string }>> {
+  if (!isUuid(projectId)) {
+    return notFound;
+  }
+  const parsed = parseInput(linkInput, input);
+  if (!parsed.ok) {
+    return parsed;
+  }
+  const { githubOwner, githubProjectNumber, githubSince } = parsed.value;
+  const blank = githubOwner === '' && githubProjectNumber === '' && githubSince === null;
+  if (blank) {
+    return (await updateProjectGithub(db, projectId, { githubOwner: null, githubProjectNumber: null, githubSince: null }))
+      ? ok({ id: projectId })
+      : notFound;
+  }
+  const errors: Record<string, string> = {};
+  if (githubOwner === '') {
+    errors['githubOwner'] = 'Enter the GitHub organisation.';
+  } else if (!allowedOrgs.includes(githubOwner.toLowerCase())) {
+    errors['githubOwner'] = 'Worklog may not read this organisation (GITHUB_ALLOWED_ORGS).';
+  }
+  if (githubProjectNumber === '' || Number(githubProjectNumber) < 1) {
+    errors['githubProjectNumber'] = 'Enter the project number.';
+  }
+  if (githubSince === null) {
+    errors['githubSince'] = 'Enter the first day to copy work from.';
+  }
+  if (Object.keys(errors).length > 0 || githubSince === null) {
+    return invalid(errors);
+  }
+  try {
+    return (await updateProjectGithub(db, projectId, { githubOwner, githubProjectNumber: Number(githubProjectNumber), githubSince }))
+      ? ok({ id: projectId })
+      : notFound;
+  } catch (error) {
+    if (isUniqueViolation(error, 'projects_github_project_unique')) {
+      return invalid({ githubProjectNumber: 'Another project already follows this GitHub Project.' });
+    }
+    throw error;
+  }
+}
+
+export type GithubSettings = {
+  readonly owner: string | null;
+  readonly projectNumber: number | null;
+  readonly since: string | null;
+  readonly lastRun: SyncRunRow | null;
+};
+
+export async function getGithubSettings(db: Db, projectId: string): Promise<GithubSettings | null> {
+  const project = await selectProject(db, projectId);
+  if (project === undefined) {
+    return null;
+  }
+  return {
+    owner: project.githubOwner,
+    projectNumber: project.githubProjectNumber,
+    since: project.githubSince,
+    lastRun: (await selectLatestSyncRun(db, projectId)) ?? null,
+  };
+}

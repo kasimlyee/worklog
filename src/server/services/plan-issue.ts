@@ -6,6 +6,7 @@ import { planStartFor } from '#src/server/domain/plans.ts';
 import { selectIssues, updateIssueStatus } from '#src/server/repositories/issues.ts';
 import { getOrCreatePlan, insertPlanItem, selectPlanItemForIssue } from '#src/server/repositories/plans.ts';
 import { invalid, notFound, type ServiceResult } from './errors.ts';
+import { refuseIfFromGithub } from './github-rows.ts';
 import { isUuid } from './fields.ts';
 
 export type PlannedIssue = { readonly itemId: string; readonly wasAlreadyPlanned: boolean };
@@ -17,6 +18,10 @@ export type PlannedIssue = { readonly itemId: string; readonly wasAlreadyPlanned
 export async function planIssueForToday(db: Db, projectId: string, issueId: string, today: IsoDate): Promise<ServiceResult<PlannedIssue>> {
   if (!isUuid(issueId)) {
     return notFound;
+  }
+  const fromGithub = await refuseIfFromGithub(db, 'issues', issueId);
+  if (fromGithub !== null) {
+    return fromGithub;
   }
   const dayStart = planStartFor('day', today);
   if (!dayStart.ok) {

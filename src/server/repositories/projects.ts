@@ -111,7 +111,7 @@ export async function insertPerson(db: Db, name: string): Promise<PersonRow> {
 export async function updatePersonRow(
   db: Db,
   id: string,
-  values: Partial<{ name: string; archivedAt: Date | null }>,
+  values: Partial<{ name: string; githubLogin: string | null; archivedAt: Date | null }>,
 ): Promise<PersonRow | undefined> {
   return await db.updateTable('people').set(values).where('id', '=', id).returningAll().executeTakeFirst();
 }

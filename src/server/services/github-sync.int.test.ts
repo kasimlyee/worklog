@@ -1,0 +1,235 @@
+import { describe, expect, it } from 'vitest';
+import { err, ok } from '#src/lib/result.ts';
+import { isoDate, type IsoDate } from '#src/server/domain/calendar.ts';
+import type { GitHubIssue, GitHubPullRequest, ProjectFields } from '#src/server/domain/github-work.ts';
+import type { WorkClient } from '#src/server/github/work.ts';
+import { aPerson, aProject, anIssue } from '#tests/fixtures/builders.ts';
+import { prDeps } from '#tests/fixtures/github.ts';
+import { testDb } from '#tests/setup/test-db.ts';
+import { createEntry, deleteEntry } from './entries.ts';
+import { fromGithubMessage } from './github-rows.ts';
+import { getGithubSettings, linkGithubProject, syncProject, type SyncDeps } from './github-sync.ts';
+import { deleteIssue, setIssueStatus, updateIssue } from './issues.ts';
+import { setPlanItemStatus } from './plans.ts';
+
+const since = isoDate('2026-12-18');
+const noFields: ProjectFields = { status: null, area: null, priority: null, startDate: null, targetDate: null, week: null };
+
+let counter = 0;
+function anIssueOnGithub(overrides: Partial<GitHubIssue> = {}): GitHubIssue {
+  counter += 1;
+  return {
+    id: `I_${String(counter)}`,
+    url: `https://github.com/acme/app/issues/${String(counter)}`,
+    owner: 'acme',
+    repo: 'app',
+    number: counter,
+    title: `Issue ${String(counter)}`,
+    body: 'What is wrong.\n\nMore.',
+    open: true,
+    createdAt: '2026-12-21T07:00:00Z',
+    closedAt: null,
+    assignees: ['ali-dev'],
+    fields: { ...noFields, area: 'FE', week: isoDate('2026-12-21') },
+    ...overrides,
+  };
+}
+
+function aMergedPr(overrides: Partial<GitHubPullRequest> = {}): GitHubPullRequest {
+  counter += 1;
+  return {
+    id: `PR_${String(counter)}`,
+    url: `https://github.com/acme/app/pull/${String(counter)}`,
+    owner: 'acme',
+    repo: 'app',
+    number: counter,
+    title: `Change ${String(counter)}`,
+    body: '',
+    author: 'ali-dev',
+    mergedAt: '2026-12-22T09:00:00Z',
+    headRef: 'fix/thing',
+    linkedIssueUrls: [],
+    ...overrides,
+  };
+}
+
+function fakeWork(issues: readonly GitHubIssue[], pulls: readonly GitHubPullRequest[] = []): WorkClient {
+  return {
+    fetchProject: () => Promise.resolve(ok({ title: 'App', repositories: [{ owner: 'acme', repo: 'app' }], issues })),
+    fetchMergedPullRequests: (_owner: string, _repo: string, from: IsoDate) =>
+      Promise.resolve(ok(pulls.filter((pr) => pr.mergedAt.slice(0, 10) >= from))),
+  };
+}
+
+const deps = (work: WorkClient): SyncDeps => ({ db: testDb(), work, timeZone: 'Africa/Kampala', now: () => new Date('2026-12-22T10:00:00Z') });
+
+async function linkedProject() {
+  const project = await aProject(testDb(), { githubOwner: 'acme', githubProjectNumber: 3, githubSince: since });
+  await aPerson(testDb(), { name: 'Ali', githubLogin: 'ali-dev' });
+  return { id: project.id, name: project.name, githubOwner: 'acme', githubProjectNumber: 3, githubSince: since };
+}
+
+const issueRow = async (githubId: string) =>
+  await testDb().selectFrom('issues').selectAll().where('githubId', '=', githubId).executeTakeFirst();
+
+describe('github sync', () => {
+  it('BR-53, BR-54: copies open issues that have an assignee and a date, and lists the rest as waiting', async () => {
+    const project = await linkedProject();
+    const ready = anIssueOnGithub({ fields: { ...noFields, area: 'FE', priority: 'High', week: isoDate('2026-12-21'), targetDate: isoDate('2026-12-23') } });
+    const unassigned = anIssueOnGithub({ assignees: [] });
+    const undated = anIssueOnGithub({ fields: noFields });
+
+    const result = await syncProject(deps(fakeWork([ready, unassigned, undated])), project);
+
+    expect(result.ok && result.value.counts).toMatchObject({ issuesAdded: 1, planItemsAdded: 1, waiting: 2 });
+    expect(result.ok && result.value.waiting.map((item) => item.missing)).toEqual([['an assignee'], ['a Target date or Week']]);
+    const issue = await issueRow(ready.id);
+    expect(issue).toMatchObject({
+      title: ready.title, description: 'What is wrong.', priority: 'high', externalUrl: ready.url,
+      assignedOn: '2026-12-21', deadline: '2026-12-23', status: 'open',
+    });
+    const item = await testDb()
+      .selectFrom('planItems as pi')
+      .innerJoin('plans as p', 'p.id', 'pi.planId')
+      .select(['p.horizon', 'p.periodStart', 'pi.dueDate', 'pi.issueId', 'pi.status'])
+      .where('pi.githubId', '=', ready.id)
+      .executeTakeFirstOrThrow();
+    expect(item).toEqual({ horizon: 'week', periodStart: '2026-12-21', dueDate: '2026-12-23', issueId: issue?.id, status: 'planned' });
+    expect((await getGithubSettings(testDb(), project.id))?.lastRun).toMatchObject({ outcome: 'ok', counts: { issuesAdded: 1 } });
+  });
+
+  it('BR-55: a merged pull request becomes a log entry that fixes the issues it names, finishing their plan items', async () => {
+    const project = await linkedProject();
+    const issue = anIssueOnGithub();
+    const pr = aMergedPr({ title: 'Retry uploads', body: `Fixes #${String(issue.number)}\n\n**Issue:** uploads stall\n**Cause:** no retry\n**Fix:** retry` });
+
+    await syncProject(deps(fakeWork([issue], [pr])), project);
+
+    const row = await issueRow(issue.id);
+    expect(row).toMatchObject({ status: 'resolved', resolvedOn: '2026-12-22' });
+    const entry = await testDb().selectFrom('entries').selectAll().where('githubId', '=', pr.id).executeTakeFirstOrThrow();
+    expect(entry).toMatchObject({ workDate: '2026-12-22', description: 'Retry uploads' });
+    const link = await testDb().selectFrom('entryIssues').selectAll().where('entryId', '=', entry.id).executeTakeFirstOrThrow();
+    expect(link).toMatchObject({ issueId: row?.id, summary: 'uploads stall', cause: 'no retry', fix: 'retry', resolves: true });
+    const item = await testDb().selectFrom('planItems').select(['status', 'completedOn']).where('githubId', '=', issue.id).executeTakeFirstOrThrow();
+    expect(item).toEqual({ status: 'done', completedOn: '2026-12-22' });
+  });
+
+  it('BR-55: a pull request linked to no issue is logged as its own work, with its notes; releases and old merges are not', async () => {
+    const project = await linkedProject();
+    const work = aMergedPr({ title: 'Bump timeouts', body: '**Fix:** raise to 30s' });
+    const release = aMergedPr({ headRef: 'dev' });
+    const old = aMergedPr({ mergedAt: '2026-12-10T09:00:00Z' });
+
+    const result = await syncProject(deps(fakeWork([], [work, release, old])), project);
+
+    expect(result.ok && result.value.counts.entriesAdded).toBe(1);
+    const entry = await testDb().selectFrom('entries').select('description').where('githubId', '=', work.id).executeTakeFirstOrThrow();
+    expect(entry.description).toBe('Bump timeouts\nFix: raise to 30s');
+  });
+
+  it('BR-53: adopts an issue written by hand that links to the GitHub issue, instead of copying it twice', async () => {
+    const project = await linkedProject();
+    const github = anIssueOnGithub();
+    const handWritten = await anIssue(testDb(), project.id, { externalUrl: github.url });
+
+    await syncProject(deps(fakeWork([github])), project);
+
+    const rows = await testDb().selectFrom('issues').select(['id', 'githubId']).where('externalUrl', '=', github.url).execute();
+    expect(rows).toEqual([{ id: handWritten.id, githubId: github.id }]);
+  });
+
+  it('BR-53, BR-55: a hand-written issue finished on GitHub before the first day is closed on its day, without a new plan item', async () => {
+    const project = await linkedProject();
+    const github = anIssueOnGithub({ open: false, closedAt: '2026-12-10T12:00:00Z', fields: { ...noFields, week: isoDate('2026-12-07') } });
+    const handWritten = await anIssue(testDb(), project.id, { externalUrl: github.url });
+    const ali = await testDb().selectFrom('people').select('id').where('githubLogin', '=', 'ali-dev').executeTakeFirstOrThrow();
+    await testDb().insertInto('issueAssignees').values({ issueId: handWritten.id, personId: ali.id }).execute();
+
+    await syncProject(deps(fakeWork([github])), project);
+
+    expect(await issueRow(github.id)).toMatchObject({ id: handWritten.id, status: 'resolved', resolvedOn: '2026-12-10' });
+    expect(await testDb().selectFrom('planItems').select('id').where('githubId', '=', github.id).execute()).toEqual([]);
+  });
+
+  it('BR-55: an issue closed on GitHub without a pull request is closed here on the day it closed', async () => {
+    const project = await linkedProject();
+    const open = anIssueOnGithub();
+    await syncProject(deps(fakeWork([open])), project);
+
+    await syncProject(deps(fakeWork([{ ...open, open: false, closedAt: '2026-12-22T15:00:00Z' }])), project);
+
+    expect(await issueRow(open.id)).toMatchObject({ status: 'resolved', resolvedOn: '2026-12-22' });
+    const entry = await testDb().selectFrom('entries').select('description').where('githubId', '=', `closed:${open.id}`).executeTakeFirstOrThrow();
+    expect(entry.description).toBe(`Closed on GitHub: ${open.title}`);
+  });
+
+  it('BR-53: a later sync follows GitHub: new dates move the plan item, a reopened issue reopens; nothing is copied twice', async () => {
+    const project = await linkedProject();
+    const issue = anIssueOnGithub();
+    await syncProject(deps(fakeWork([issue])), project);
+
+    const moved = { ...issue, fields: { ...issue.fields, status: 'Blocked', week: isoDate('2026-12-28') } };
+    const result = await syncProject(deps(fakeWork([moved])), project);
+
+    expect(result.ok && result.value.counts).toMatchObject({ issuesAdded: 0, planItemsAdded: 0, planItemsMoved: 1 });
+    const item = await testDb()
+      .selectFrom('planItems')
+      .select(['dueDate', 'status'])
+      .where('githubId', '=', issue.id)
+      .executeTakeFirstOrThrow();
+    expect(item).toEqual({ dueDate: '2027-01-01', status: 'blocked' });
+    expect(await issueRow(issue.id)).toMatchObject({ status: 'in_progress', deadline: '2027-01-01' });
+  });
+
+  it('BR-56: a dry run counts and writes nothing; a GitHub failure is recorded', async () => {
+    const project = await linkedProject();
+    const dry = await syncProject(deps(fakeWork([anIssueOnGithub()])), project, { dryRun: true });
+    expect(dry.ok && dry.value.counts.issuesAdded).toBe(1);
+    expect(await testDb().selectFrom('issues').select('id').where('projectId', '=', project.id).execute()).toEqual([]);
+    expect((await getGithubSettings(testDb(), project.id))?.lastRun).toBeNull();
+
+    const failing: WorkClient = { ...fakeWork([]), fetchProject: () => Promise.resolve(err('unauthorized')) };
+    const failed = await syncProject(deps(failing), project);
+    expect(failed.ok).toBe(false);
+    expect((await getGithubSettings(testDb(), project.id))?.lastRun).toMatchObject({ outcome: 'failed' });
+  });
+
+  it('BR-53: rows copied from GitHub cannot be changed here, and a quick log cannot close them', async () => {
+    const project = await linkedProject();
+    const github = anIssueOnGithub();
+    await syncProject(deps(fakeWork([github])), project);
+    const issue = await issueRow(github.id);
+    const item = await testDb().selectFrom('planItems').select('id').where('githubId', '=', github.id).executeTakeFirstOrThrow();
+    const ali = await testDb().selectFrom('people').select('id').where('githubLogin', '=', 'ali-dev').executeTakeFirstOrThrow();
+    const refused = { ok: false, error: { code: 'conflict', message: fromGithubMessage } };
+
+    expect(await updateIssue(testDb(), project.id, issue?.id ?? '', { title: 'x' })).toEqual(refused);
+    expect(await setIssueStatus(testDb(), project.id, issue?.id ?? '', { status: 'open' })).toEqual(refused);
+    expect(await deleteIssue(testDb(), project.id, issue?.id ?? '')).toEqual(refused);
+    expect(await setPlanItemStatus(testDb(), project.id, item.id, { status: 'blocked' })).toEqual(refused);
+    const closing = await createEntry(prDeps(testDb()), project.id, {
+      workDate: '2026-12-22', description: 'Deployed', personIds: [ali.id], issueIds: [issue?.id ?? ''], [`issue.${issue?.id ?? ''}.resolves`]: 'on',
+    });
+    expect(closing.ok).toBe(false);
+
+    const pr = aMergedPr({ body: `Fixes #${String(github.number)}` });
+    await syncProject(deps(fakeWork([github], [pr])), project);
+    const entry = await testDb().selectFrom('entries').select('id').where('githubId', '=', pr.id).executeTakeFirstOrThrow();
+    expect(await deleteEntry(testDb(), project.id, entry.id)).toEqual(refused);
+  });
+
+  it('BR-51: links a project to a GitHub Project of an allowed organisation, or unlinks it', async () => {
+    const project = await aProject(testDb());
+    const allowed = ['acme'];
+
+    expect(await linkGithubProject(testDb(), allowed, project.id, { githubOwner: 'other', githubProjectNumber: '3', githubSince: '2026-12-18' }))
+      .toMatchObject({ ok: false, error: { code: 'invalid', fieldErrors: { githubOwner: expect.any(String) as string } } });
+    expect(await linkGithubProject(testDb(), allowed, project.id, { githubOwner: 'acme', githubProjectNumber: '3', githubSince: '2026-12-18' }))
+      .toEqual({ ok: true, value: { id: project.id } });
+    expect(await getGithubSettings(testDb(), project.id)).toMatchObject({ owner: 'acme', projectNumber: 3, since: '2026-12-18' });
+    expect(await linkGithubProject(testDb(), allowed, project.id, { githubOwner: '', githubProjectNumber: '', githubSince: '' }))
+      .toEqual({ ok: true, value: { id: project.id } });
+    expect(await getGithubSettings(testDb(), project.id)).toMatchObject({ owner: null, projectNumber: null, since: null });
+  });
+});

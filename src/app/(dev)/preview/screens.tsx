@@ -69,6 +69,23 @@ export const screens: Readonly<Record<string, Preview>> = {
         setAreaArchived={plain}
         reorderAreas={form}
         setProjectArchived={plain}
+        linkGithub={form}
+        syncGithub={form}
+      />
+    ),
+  },
+  'settings-github': {
+    element: (
+      <SettingsScreen
+        vm={f.linkedSettings}
+        updateProject={form}
+        createArea={form}
+        renameArea={form}
+        setAreaArchived={plain}
+        reorderAreas={form}
+        setProjectArchived={plain}
+        linkGithub={form}
+        syncGithub={form}
       />
     ),
   },

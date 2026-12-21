@@ -27,7 +27,7 @@ Browser ──HTTPS──▶ Netlify (Next.js 16, Node runtime)
 - One deployable. No separate API server, no client-side data layer.
 - **Reads** happen in Server Components calling services directly.
 - **Writes** happen through Server Actions calling services.
-- **Route Handlers** exist only where a raw HTTP response is required: OAuth redirects/callback and report file downloads.
+- **Route Handlers** exist only where a raw HTTP response is required: OAuth redirects/callback, report file downloads, and the scheduled GitHub sync (`/api/github-sync`, shared-secret auth, `07-github-sync.md`).
 
 ## 2. Dependency policy
 
@@ -107,7 +107,7 @@ TypeScript scripts (migrations, seeding) run with **Node's built-in type strippi
 │   │   ├── services/             Validation + rules + orchestration; return Result
 │   │   ├── log.ts                Structured logger (the only module allowed to use console)
 │   │   ├── auth/                 Sessions, OAuth flow; next-session.ts is the Next.js adapter
-│   │   ├── github/               PR fetch client
+│   │   ├── github/               PR fetch client; work.ts reads Projects, issues, merged PRs (GraphQL)
 │   │   ├── reports/              load → build (pure) → render (markdown, pdf)
 │   │   └── actions/              'use server' Server Actions (Phase 3)
 │   ├── ui/                       FRONTEND

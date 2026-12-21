@@ -554,6 +554,8 @@ describe('settings, people, pull requests', () => {
         setAreaArchived={plainAction}
         reorderAreas={formAction}
         setProjectArchived={plainAction}
+        linkGithub={formAction}
+        syncGithub={formAction}
       />,
     );
 
@@ -564,6 +566,34 @@ describe('settings, people, pull requests', () => {
     expect(screen.getByRole('button', { name: 'Move Frontend up' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Archive project' })).toBeDefined();
     expectHeadingOrder();
+  });
+
+  it('BR-51, BR-54, BR-56: a linked project shows its last sync, Sync now and what waits on GitHub', () => {
+    render(
+      <SettingsScreen
+        vm={f.linkedSettings}
+        updateProject={formAction}
+        createArea={formAction}
+        renameArea={formAction}
+        setAreaArchived={plainAction}
+        reorderAreas={formAction}
+        setProjectArchived={plainAction}
+        linkGithub={formAction}
+        syncGithub={formAction}
+      />,
+    );
+
+    expect(screen.getByLabelText<HTMLInputElement>('Project number').value).toBe('3');
+    expect(screen.getByRole('button', { name: 'Sync now' })).toBeDefined();
+    expect(screen.getByText(/Last sync 10 Nov, 09:30/)).toBeDefined();
+    expect(screen.getByRole('link', { name: /Offline mode/ }).getAttribute('href')).toBe('https://github.com/acme/app/issues/7');
+    expectHeadingOrder();
+  });
+
+  it('BR-52: a person carries a GitHub login', () => {
+    render(<PeopleScreen people={f.people} create={formAction} rename={formAction} setArchived={plainAction} />);
+
+    expect(screen.getByLabelText<HTMLInputElement>('GitHub login of Ali').value).toBe('ali-dev');
   });
 
   it('BR-06: people can be renamed, archived and restored', () => {
@@ -595,6 +625,8 @@ describe('markup validity', () => {
           setAreaArchived={plainAction}
           reorderAreas={formAction}
           setProjectArchived={plainAction}
+          linkGithub={formAction}
+          syncGithub={formAction}
         />
         <PeopleScreen people={f.people} create={formAction} rename={formAction} setArchived={plainAction} />
         <PullRequestsScreen projectId={f.projectId} pullRequests={f.pullRequestRows} add={formAction} refresh={plainAction} remove={plainAction} />

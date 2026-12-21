@@ -8,7 +8,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 // Either name of the session cookie (auth/cookies.ts): secure on https, plain on localhost.
 const sessionCookies = ['__Host-session', 'worklog_session'];
-const publicPaths = ['/sign-in', '/auth/github', '/auth/github/callback'];
+// The sync route checks its own shared secret (BR-56); it never has a session cookie.
+const publicPaths = ['/sign-in', '/auth/github', '/auth/github/callback', '/api/github-sync'];
 
 export function contentSecurityPolicy(nonce: string, { isDevelopment, isHttps }: { readonly isDevelopment: boolean; readonly isHttps: boolean }): string {
   return [

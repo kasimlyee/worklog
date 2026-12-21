@@ -5,8 +5,24 @@ export type AreaVM = { readonly id: string; readonly name: string; readonly isAr
 export type SettingsVM = {
   readonly project: { readonly id: string; readonly name: string; readonly description: string; readonly isArchived: boolean };
   readonly areas: readonly AreaVM[];
+  readonly github: GithubSettingsVM;
 };
 
-export type PersonVM = { readonly id: string; readonly name: string; readonly isArchived: boolean };
+/** BR-51, BR-56: the GitHub Project a project follows and how its last sync went. */
+export type GithubSettingsVM = {
+  readonly owner: string;
+  readonly projectNumber: string;
+  readonly since: string;
+  readonly isLinked: boolean;
+  readonly lastRun: {
+    readonly when: string;
+    readonly outcome: 'ok' | 'failed' | 'running';
+    readonly summary: string;
+    readonly error: string;
+  } | null;
+  readonly waiting: readonly { readonly url: string; readonly title: string; readonly missing: string }[];
+};
+
+export type PersonVM = { readonly id: string; readonly name: string; readonly githubLogin: string; readonly isArchived: boolean };
 
 export type PullRequestRowVM = PullRequestVM & { readonly owner: string };

@@ -22,6 +22,7 @@ Worklog is a single user's notebook for running engineering work across several 
 - Multiple projects, each fully separate (own dashboard, areas, reports).
 - Developer names as plain labels (no accounts).
 - GitHub PR titles and states fetched from a pasted link.
+- Issues, plans and merged pull requests copied from a GitHub Project (section 4.9).
 - Daily, weekly and monthly reports exported as PDF and Markdown.
 
 ### Out of scope (non-goals)
@@ -150,6 +151,17 @@ These are deliberate. A feature request that falls here needs this document chan
 - **BR-33** Notes are Markdown written in the app. Raw HTML in Markdown is **not** rendered — it shows as text.
 - **BR-34** External links (on notes and issues) must be `https://` or `http://` URLs. Links open in a new tab without passing the referrer.
 - **BR-35** A note may be attached to a release or a PR.
+
+### 4.9 GitHub holds the work (agreed 2026-12-21)
+
+Every task is a GitHub issue on a GitHub Project, every issue is finished by a pull request, and the merged pull request closes it. Worklog copies that work and adds only summaries, quick logs and reports. Details in [`07-github-sync.md`](07-github-sync.md).
+
+- **BR-51** A project can **follow one GitHub Project**: its organisation (from the allowed list, BR-22), its number, and the first day to copy work from. Leaving all three empty stops following it. Worklog reads GitHub and never writes to it.
+- **BR-52** A person can carry a **GitHub login**, unique across people. GitHub work is credited to the person with that login; a login nobody has yet creates a person named by the login, who can be renamed.
+- **BR-53** GitHub issues are copied into the project's **issues** (title, the first paragraph of the body as the description, link, area, priority, assignees, start and deadline), and their **Week** or **Target date** puts them on the week or day plan. Copied issues, plan items and log entries are **read-only** here: they change on GitHub, and the next sync brings the change. A quick log may mention them but cannot close them. An issue written here that links to the GitHub issue is taken over, not copied twice.
+- **BR-54** An open GitHub issue is copied once it has an **assignee** and a **Target date or Week** (deadline: the Target date, else the Friday of the Week). Until then the project's settings list it as waiting, with what it lacks. Priority is the Priority field, medium when unset.
+- **BR-55** A pull request merged on or after the first day becomes a **log entry** on its merge day (app time zone) by its author, with its pull request, that fixes the issues it names (`Fixes #12`, `Closes owner/repo#3`, or linked on GitHub) with the **Issue / Cause / Fix** lines of its description. A pull request naming no issue is logged as its own work. Merges between long-lived branches (`dev` → `main`) and release-please pull requests are releases, not work. An issue closed on GitHub without a merged pull request is closed here by a log entry on the day it closed.
+- **BR-56** The sync runs **every 10 minutes** and on **Sync now** in the project's settings. Each run is recorded with what it added and what waits; a failed run keeps its reason and changes nothing.
 
 ### 4.8 Deletion
 
