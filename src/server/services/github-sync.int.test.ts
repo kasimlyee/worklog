@@ -3,7 +3,7 @@ import { err, ok } from '#src/lib/result.ts';
 import { isoDate, type IsoDate } from '#src/server/domain/calendar.ts';
 import type { GitHubIssue, GitHubPullRequest, ProjectFields } from '#src/server/domain/github-work.ts';
 import type { WorkClient } from '#src/server/github/work.ts';
-import { aPerson, aProject, anIssue } from '#tests/fixtures/builders.ts';
+import { aPerson, aPlanItem, aProject, anIssue } from '#tests/fixtures/builders.ts';
 import { prDeps } from '#tests/fixtures/github.ts';
 import { testDb } from '#tests/setup/test-db.ts';
 import { createEntry, deleteEntry } from './entries.ts';
@@ -150,6 +150,38 @@ describe('github sync', () => {
 
     expect(await issueRow(github.id)).toMatchObject({ id: handWritten.id, status: 'resolved', resolvedOn: '2026-12-10' });
     expect(await testDb().selectFrom('planItems').select('id').where('githubId', '=', github.id).execute()).toEqual([]);
+  });
+
+  it('BR-53: an issue already planned by hand gets no second plan item, and an earlier copy is removed', async () => {
+    const project = await linkedProject();
+    const github = anIssueOnGithub({ fields: { ...noFields, week: isoDate('2026-12-21') } });
+    const handWritten = await anIssue(testDb(), project.id, { externalUrl: github.url });
+    await syncProject(deps(fakeWork([github])), project);
+    expect(await testDb().selectFrom('planItems').select('id').where('githubId', '=', github.id).execute()).toHaveLength(1);
+
+    const plan = await testDb().selectFrom('plans').select(['id', 'projectId', 'periodStart']).where('projectId', '=', project.id).executeTakeFirstOrThrow();
+    await aPlanItem(testDb(), plan, { issueId: handWritten.id });
+    await syncProject(deps(fakeWork([github])), project);
+
+    expect(await testDb().selectFrom('planItems').select('id').where('githubId', '=', github.id).execute()).toEqual([]);
+    expect(await testDb().selectFrom('planItems').select('id').where('issueId', '=', handWritten.id).execute()).toHaveLength(1);
+  });
+
+  it('BR-53: a plan item for an issue that already closed is done on the day it closed, even when it closed in an earlier run', async () => {
+    const project = await linkedProject();
+    const closed = anIssueOnGithub({ open: false, closedAt: '2026-12-21T15:00:00Z', fields: noFields });
+    const fresh = anIssueOnGithub({ open: false, closedAt: '2026-12-22T08:00:00Z', fields: { ...noFields, week: isoDate('2026-12-21') } });
+    await syncProject(deps(fakeWork([closed])), project);
+    await testDb().updateTable('issues').set({ deadline: '2026-12-25' }).where('githubId', '=', closed.id).execute();
+    expect(await issueRow(closed.id)).toMatchObject({ status: 'resolved' });
+
+    await syncProject(deps(fakeWork([{ ...closed, fields: { ...noFields, week: isoDate('2026-12-21') } }, fresh])), project);
+
+    const items = await testDb().selectFrom('planItems').select(['githubId', 'status', 'completedOn']).where('githubId', 'in', [closed.id, fresh.id]).orderBy('githubId').execute();
+    expect(items).toEqual([
+      { githubId: closed.id, status: 'done', completedOn: '2026-12-21' },
+      { githubId: fresh.id, status: 'done', completedOn: '2026-12-22' },
+    ]);
   });
 
   it('BR-55: an issue closed on GitHub without a pull request is closed here on the day it closed', async () => {

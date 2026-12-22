@@ -4,6 +4,7 @@ import { ok, type Result } from '#src/lib/result.ts';
 import type { Db } from '#src/server/db/client.ts';
 import { isUniqueViolation } from '#src/server/db/errors.ts';
 import type { GithubWaitingItem, IssueStatus } from '#src/server/db/types.ts';
+import type { IsoDate } from '#src/server/domain/calendar.ts';
 import {
   closingRefs, dayOf, deadlineOf, isPromotion, issueKey, issueRefFromUrl, missingFor, planStatusOf, priorityOf,
   scheduleOf, summaryOf, workNotesOf, type GitHubIssue, type GitHubPullRequest,
@@ -12,13 +13,13 @@ import type { GitHubErrorCode } from '#src/server/github/client.ts';
 import type { WorkClient } from '#src/server/github/work.ts';
 import { insertEntry, type IssueLink } from '#src/server/repositories/entries.ts';
 import {
-  countHandWrittenRows, deleteProjectWork, finishSyncRun, insertPersonForLogin, insertSyncRun, selectEntryByGithubId, selectIssueArea, selectIssueAssigneeIds,
+  countHandWrittenRows, deleteProjectWork, finishSyncRun, hasHandWrittenPlanItem, insertPersonForLogin, insertSyncRun, selectEntryByGithubId, selectIssueArea, selectIssueAssigneeIds,
   selectIssueAssigneeLogins, selectIssueDates, selectIssueForGithub, selectIssuesByUrl, selectLinkedProjects, selectPeopleLogins,
   selectLatestSyncRun, selectPlanItemAssigneeIds, selectPlanItemByGithubId, setEntryGithubId, setIssueGithubId, setPlanItemGithub,
   updateProjectGithub, type LinkedProject, type RemovedCopies, type SyncRunRow,
 } from '#src/server/repositories/github-sync.ts';
 import { insertIssue, updateIssueRow, updateIssueStatus } from '#src/server/repositories/issues.ts';
-import { getOrCreatePlan, insertPlanItem, moveItem, updatePlanItemRow, updatePlanItemStatus } from '#src/server/repositories/plans.ts';
+import { deletePlanItemRow, getOrCreatePlan, insertPlanItem, moveItem, updatePlanItemRow, updatePlanItemStatus } from '#src/server/repositories/plans.ts';
 import { insertArea, selectAreas, selectProject } from '#src/server/repositories/projects.ts';
 import { insertPullRequest, selectPullRequestByRef } from '#src/server/repositories/pull-requests.ts';
 import { applyClosures } from './entries.ts';
@@ -211,7 +212,7 @@ class ProjectSync {
     }
     // Work finished before notd followed GitHub keeps the plans it had: no new items in past weeks.
     if (issue.open || (closedOn !== null && closedOn >= this.project.githubSince)) {
-      await this.planItem(issue, projectId, issueId, values.title, values.description, values.areaId, personIds);
+      await this.planItem(issue, projectId, issueId, closedOn, values, personIds);
     }
   }
 
@@ -220,9 +221,8 @@ class ProjectSync {
     issue: GitHubIssue,
     projectId: string,
     issueId: string,
-    title: string,
-    description: string,
-    areaId: string | null,
+    closedOn: IsoDate | null,
+    issueValues: { readonly title: string; readonly description: string; readonly areaId: string | null },
     personIds: readonly string[],
   ): Promise<void> {
     const schedule = scheduleOf(issue.fields);
@@ -230,11 +230,21 @@ class ProjectSync {
     if (schedule === null) {
       return; // Unscheduled: an item it already has stays where it was.
     }
+    if (await hasHandWrittenPlanItem(this.trx, issueId)) {
+      // Already planned here by hand: a second item would count the work twice.
+      if (existing !== undefined) {
+        await deletePlanItemRow(this.trx, projectId, existing.id);
+      }
+      return;
+    }
     const plan = await getOrCreatePlan(this.trx, projectId, schedule.horizon, schedule.periodStart);
-    const values = { title: clip(title, planTitleLimit), description, areaId, issueId };
+    const values = { title: clip(issueValues.title, planTitleLimit), description: issueValues.description, areaId: issueValues.areaId, issueId };
     if (existing === undefined) {
       const itemId = await insertPlanItem(this.trx, projectId, plan.id, { ...values, dueDate: schedule.dueDate }, personIds);
       await setPlanItemGithub(this.trx, itemId, issue.id, planStatusOf(issue.fields));
+      if (closedOn !== null) {
+        await updatePlanItemStatus(this.trx, projectId, itemId, 'done', closedOn);
+      }
       this.counts.planItemsAdded += 1;
       return;
     }
@@ -245,8 +255,13 @@ class ProjectSync {
       this.counts.planItemsMoved += 1;
     }
     await updatePlanItemRow(this.trx, projectId, existing.id, values, personIds.length > 0 ? personIds : await selectPlanItemAssigneeIds(this.trx, existing.id));
-    if (existing.status !== 'done' && issue.open) {
-      await updatePlanItemStatus(this.trx, projectId, existing.id, planStatusOf(issue.fields), null);
+    if (existing.status !== 'done') {
+      // A closed issue finishes its item on the day it closed, even when it closed in an earlier run.
+      if (closedOn !== null) {
+        await updatePlanItemStatus(this.trx, projectId, existing.id, 'done', closedOn);
+      } else if (issue.open) {
+        await updatePlanItemStatus(this.trx, projectId, existing.id, planStatusOf(issue.fields), null);
+      }
     }
   }
 

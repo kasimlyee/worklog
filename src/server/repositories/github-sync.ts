@@ -100,6 +100,12 @@ export async function selectPlanItemByGithubId(db: Db, githubId: string): Promis
   return await db.selectFrom('planItems').select(['id', 'planId', 'dueDate', 'status']).where('githubId', '=', githubId).executeTakeFirst();
 }
 
+/** Whether the issue already sits in a plan through an item written here. */
+export async function hasHandWrittenPlanItem(db: Db, issueId: string): Promise<boolean> {
+  const row = await db.selectFrom('planItems').select('id').where('issueId', '=', issueId).where('githubId', 'is', null).executeTakeFirst();
+  return row !== undefined;
+}
+
 export async function setPlanItemGithub(db: Db, itemId: string, githubId: string, status: PlanItemStatus): Promise<void> {
   await db.updateTable('planItems').set({ githubId, status, updatedAt: new Date() }).where('id', '=', itemId).execute();
 }
