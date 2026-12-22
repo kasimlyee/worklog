@@ -305,6 +305,33 @@ describe('github sync', () => {
     expect(kinds).toEqual([{ githubId: feature.id, kind: 'feature' }, { githubId: chore.id, kind: 'task' }].sort((a, b) => a.githubId.localeCompare(b.githubId)));
   });
 
+  it('BR-60: a pull request without Issue/Cause/Fix lines gets its changes list as notes, and older copies are filled in once', async () => {
+    const project = await linkedProject();
+    const issue = anIssueOnGithub();
+    const fixing = aMergedPr({ title: 'fix: support chat', body: `Closes #${String(issue.number)}\n\n## What changes\n- **Safe resend.** Same id.\n- **Older messages.** Paging.` });
+    const own = aMergedPr({ title: 'feat: wallet', body: 'Adds a wallet screen.\n\n- **Balance** on top\n- **History** below' });
+
+    await syncProject(deps(fakeWork([issue], [fixing, own])), project);
+
+    const entryOf = async (githubId: string) =>
+      await testDb().selectFrom('entries').select(['id', 'description']).where('githubId', '=', githubId).executeTakeFirstOrThrow();
+    const linkOf = async (entryId: string) =>
+      await testDb().selectFrom('entryIssues').select(['summary', 'cause', 'fix']).where('entryId', '=', entryId).executeTakeFirstOrThrow();
+    const fixingEntry = await entryOf(fixing.id);
+    expect(await linkOf(fixingEntry.id)).toEqual({ summary: '', cause: '', fix: 'Safe resend; Older messages' });
+    expect((await entryOf(own.id)).description).toBe('feat: wallet\nIssue: Adds a wallet screen.\nFix: Balance; History');
+
+    // Entries copied before BR-60 have bare titles and empty links: the next run fills them, once.
+    await testDb().updateTable('entryIssues').set({ fix: '' }).where('entryId', '=', fixingEntry.id).execute();
+    await testDb().updateTable('entries').set({ description: 'feat: wallet' }).where('githubId', '=', own.id).execute();
+    const second = await syncProject(deps(fakeWork([issue], [fixing, own])), project);
+    expect(second.ok && second.value.counts.notesAdded).toBe(2);
+    expect((await linkOf(fixingEntry.id)).fix).toBe('Safe resend; Older messages');
+    expect((await entryOf(own.id)).description).toBe('feat: wallet\nIssue: Adds a wallet screen.\nFix: Balance; History');
+    const third = await syncProject(deps(fakeWork([issue], [fixing, own])), project);
+    expect(third.ok && third.value.counts.notesAdded).toBe(0);
+  });
+
   it('BR-59: a published release is copied once, with the pull requests its notes list, and cannot be changed here', async () => {
     const project = await linkedProject();
     const listed = aMergedPr({ number: 401, title: 'feat: wallet quotes' });

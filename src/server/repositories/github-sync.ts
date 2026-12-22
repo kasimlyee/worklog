@@ -127,6 +127,39 @@ export async function setEntryKind(db: Db, entryId: string, kind: WorkKind): Pro
   await db.updateTable('entries').set({ kind }).where('id', '=', entryId).where('kind', 'is', null).execute();
 }
 
+/**
+ * BR-60: gives a copied entry the notes it lacked. An entry that fixes issues takes them on its
+ * issue links, only where all three are empty; one that fixes none takes the new text, only
+ * while its text is still the bare title (one line). True when something changed.
+ */
+export async function fillEntryNotes(
+  db: Db,
+  entryId: string,
+  fixesIssues: boolean,
+  notes: { readonly summary: string; readonly cause: string; readonly fix: string },
+  description: string,
+): Promise<boolean> {
+  if (fixesIssues) {
+    const result = await db
+      .updateTable('entryIssues')
+      .set({ summary: notes.summary, cause: notes.cause, fix: notes.fix })
+      .where('entryId', '=', entryId)
+      .where('summary', '=', '')
+      .where('cause', '=', '')
+      .where('fix', '=', '')
+      .executeTakeFirst();
+    return result.numUpdatedRows > 0n;
+  }
+  const result = await db
+    .updateTable('entries')
+    .set({ description, updatedAt: new Date() })
+    .where('id', '=', entryId)
+    .where('description', 'not like', '%\n%')
+    .where('description', '<>', description)
+    .executeTakeFirst();
+  return result.numUpdatedRows > 0n;
+}
+
 export async function setEntryGithubId(db: Db, entryId: string, githubId: string): Promise<void> {
   await db.updateTable('entries').set({ githubId }).where('id', '=', entryId).execute();
 }

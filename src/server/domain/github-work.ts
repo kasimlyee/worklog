@@ -116,6 +116,109 @@ export function workNotesOf(body: string): WorkNotes {
   return { summary: line('Issue'), cause: line('Cause'), fix: line('Fix') };
 }
 
+const clipNote = (text: string): string => (text.length > noteLimit ? `${text.slice(0, noteLimit - 1)}…` : text);
+
+// Sections that say how a change was checked, not what it changed.
+const checkHeading = /check|test|device|review|screenshot|protected|deploy|needs a look/i;
+const listItem = /^(\s*)(?:[-*+]|\d{1,2}[.)])\s+(?!\[[ xX]\])(.*)$/;
+const itemLimit = 160;
+
+/** A plain list item as a short name: the words before its colon, or its first sentence. */
+function itemName(text: string): string {
+  const plain = text.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+  const named = /^([^:`]{2,40}):\s/.exec(plain)?.[1] ?? /^(.{10,}?[.!?])\s/.exec(plain)?.[1] ?? plain;
+  const short = named.replace(/[\s.:;,]+$/, '');
+  return short.length > itemLimit ? `${short.slice(0, itemLimit - 1)}…` : short;
+}
+
+/**
+ * What a pull request changed, outside sections about checks: the bold lead of each item or
+ * paragraph ("- **Safe resend.** Each…"); without any, the first list's items, each by its
+ * name or first sentence. Joined by "; ".
+ */
+export function changesOf(body: string): string {
+  const bold: string[] = [];
+  const plain: { indent: number; text: string }[] = [];
+  let skipping = false;
+  let listDone = false;
+  for (const line of body.replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)) {
+    const heading = /^#{1,6}\s+(.*)$/.exec(line);
+    if (heading !== null) {
+      skipping = checkHeading.test(heading[1] ?? '');
+      listDone ||= plain.length > 0;
+      continue;
+    }
+    if (skipping) {
+      continue;
+    }
+    const lead = /^\s*(?:(?:[-*+]|\d{1,2}[.)])\s+)?\*\*(.+?)\*\*/.exec(line)?.[1]?.replace(/[\s.:;,]+$/, '').trim() ?? '';
+    // An empty template line ("**Fix:**") is a label, not a change.
+    if (lead !== '' && !/^(?:issue|cause|fix)$/i.test(lead)) {
+      bold.push(lead);
+    }
+    if (lead !== '') {
+      continue;
+    }
+    const item = listItem.exec(line);
+    if (item !== null && !listDone && (item[2] ?? '').trim() !== '') {
+      plain.push({ indent: (item[1] ?? '').length, text: item[2] ?? '' });
+    }
+  }
+  const top = Math.min(...plain.map((item) => item.indent));
+  const changes = bold.length > 0 ? bold : plain.filter((item) => item.indent === top).map((item) => itemName(item.text));
+  return clipNote(changes.join('; '));
+}
+
+// "Closes #12.", "Part of #124.", "Finishes #124 (parts 1–3 shipped in #140)." say nothing about the work.
+const refOnly = /^(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|finishes|part of)\s+[\w./-]*#\d+[^.]*\.?$/i;
+
+/** The first paragraph of prose (not a heading or list), without sentences that only name issues. */
+export function leadOf(body: string): string {
+  const paragraphs = body.replace(/<!--[\s\S]*?-->/g, '').replace(/\r\n?/g, '\n').split(/\n\s*\n/);
+  let skipping = false;
+  for (const paragraph of paragraphs) {
+    const headings = paragraph.split('\n').flatMap((line) => /^\s*#{1,6}\s+(.*)$/.exec(line)?.slice(1, 2) ?? []);
+    if (headings.length > 0) {
+      skipping = checkHeading.test(headings.at(-1) ?? '');
+    }
+    if (skipping) {
+      continue;
+    }
+    const lines = paragraph.split('\n').filter((line) => !/^\s*#{1,6}\s/.test(line));
+    const listStart = lines.findIndex((line) => listItem.test(line) || /^\s*\|/.test(line));
+    const text = (listStart === -1 ? lines : lines.slice(0, listStart)).join('\n').trim();
+    // A lone label over a list ("Changes") is a heading written as text.
+    if (text === '' || (!/[.!?]/.test(text) && text.split(/\s+/).length <= 3)) {
+      continue;
+    }
+    const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/).filter((sentence) => !refOnly.test(sentence));
+    const plain = sentences.join(' ').replace(/\*\*/g, '').trim();
+    if (plain !== '') {
+      return clipNote(plain);
+    }
+  }
+  return '';
+}
+
+/**
+ * BR-60: a pull request's notes. Its Issue/Cause/Fix lines when it has them. Otherwise what it
+ * changed is the Fix (its first paragraph when it has no list); one that fixes no issue also
+ * needs an Issue: its first paragraph, or its title when that paragraph is already the Fix.
+ */
+export function pullRequestNotes(body: string, title: string, fixesIssues: boolean): WorkNotes {
+  const written = workNotesOf(body);
+  if (written.summary !== '' || written.cause !== '' || written.fix !== '') {
+    return written;
+  }
+  const changes = changesOf(body);
+  const lead = leadOf(body);
+  const fix = changes !== '' ? changes : lead;
+  if (fix === '' || fixesIssues) {
+    return { summary: '', cause: '', fix };
+  }
+  return { summary: clipNote(changes !== '' && lead !== '' ? lead : title), cause: '', fix };
+}
+
 const longLivedBranches = new Set(['dev', 'development', 'main', 'master', 'production', 'staging']);
 
 /**

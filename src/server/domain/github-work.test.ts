@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { isoDate } from './calendar.ts';
 import {
   closingRefs, dayOf, deadlineOf, isPromotion, issueKey, issueRefFromUrl, kindOfIssueType, kindOfTitle, missingFor, planStatusOf, priorityOf,
-  pullRequestNumbersIn, releaseVersion, scheduleOf, summaryOf, workNotesOf, type ProjectFields,
+  changesOf, leadOf, pullRequestNotes, pullRequestNumbersIn, releaseVersion, scheduleOf, summaryOf, workNotesOf, type ProjectFields,
 } from './github-work.ts';
 
 const fields = (overrides: Partial<ProjectFields> = {}): ProjectFields => ({
@@ -30,6 +30,55 @@ describe('github work', () => {
       fix: 'retry 3 times',
     });
     expect(workNotesOf('Fixes #1\n\n**Issue:**\n**Cause:**\n**Fix:**')).toEqual({ summary: '', cause: '', fix: '' });
+  });
+
+  it('BR-60: without Issue/Cause/Fix lines, the bold leads of the changes list are the fix, skipping check sections', () => {
+    const body = [
+      'Finishes #124 (parts 1–3 shipped in #140).',
+      '',
+      '## What changes',
+      '- **Safe resend.** Each message gets an id.',
+      '- **Older messages:** scrolling up loads more.',
+      '1. **The push opens support.** It mapped nowhere.',
+      '',
+      '## Checks',
+      '- **Unit tests** pass.',
+      '- [ ] On a device',
+      '',
+      'Closes #124',
+    ].join('\n');
+    expect(pullRequestNotes(body, 'fix: support chat', true)).toEqual({ summary: '', cause: '', fix: 'Safe resend; Older messages; The push opens support' });
+    // No issue: the first paragraph, without sentences that only name issues, says what it was.
+    const prose = 'Closes #9. The upload screen froze on slow networks.\n\n## Changes\n- **Retry** three times';
+    expect(pullRequestNotes(prose, 'fix: uploads', false)).toEqual({ summary: 'The upload screen froze on slow networks.', cause: '', fix: 'Retry' });
+    expect(pullRequestNotes('## Changes\n- **Retry** three times', 'fix: uploads', false)).toEqual({ summary: 'fix: uploads', cause: '', fix: 'Retry' });
+    // A fix with no list keeps its first paragraph; a body with neither has no notes.
+    expect(pullRequestNotes('Part of #3.\n\nRaises the timeout to 30 s.', 't', true).fix).toBe('Raises the timeout to 30 s.');
+    expect(pullRequestNotes('Just prose.', 'feat: x', false)).toEqual({ summary: 'feat: x', cause: '', fix: 'Just prose.' });
+    expect(pullRequestNotes('Closes #4', 't', false)).toEqual({ summary: '', cause: '', fix: '' });
+    // Plain items: the first list only, top level, each by its name or first sentence; checkboxes are not changes.
+    const plainList = [
+      '## What changed',
+      '- API data: dashboard and wallet load from the server.',
+      '  - nested detail',
+      '- Removed the custom build type. The plugin replaces it.',
+      '- [ ] try it',
+      '',
+      '## Needs a look',
+      '- Room schema bumped',
+    ].join('\n');
+    expect(pullRequestNotes(plainList, 't', true).fix).toBe('API data; Removed the custom build type');
+    // A bold lead may open a paragraph, and a heading may sit right above the first paragraph.
+    expect(changesOf('**Tapping a booking opens the chat.** The detail is skipped.\n\n**The button is gone**, since…')).toBe('Tapping a booking opens the chat; The button is gone');
+    expect(leadOf('## What\nCards hid zero stats.\n\n## Changes\n- x')).toBe('Cards hid zero stats.');
+    expect(leadOf(' Changes\n  - API data: from the server.\n  - Bookings: all load.')).toBe('');
+    expect(leadOf('Moves money per app:\n- one\n- two')).toBe('Moves money per app:');
+    expect(leadOf('## What\n- saved in Room\n\n## Checked\nAll builds pass.')).toBe('');
+    // An unfilled template: its labels are not changes; the list under it is.
+    const template = '<!-- Link the issue -->\n\nCloses #5\n\n**Issue:**\n**Cause:**\n**Fix:**\n\n## What changed\n\n- Retry: three times\n\n## Checks\n\n- [x] tests';
+    expect(pullRequestNotes(template, 't', true)).toEqual({ summary: '', cause: '', fix: 'Retry' });
+    // Written notes win.
+    expect(pullRequestNotes('Issue: stalls\nFix: retry\n\n- **Other** thing', 't', true)).toEqual({ summary: 'stalls', cause: '', fix: 'retry' });
   });
 
   it('BR-55: a merge between long-lived branches or a release-please PR is a release, not work', () => {

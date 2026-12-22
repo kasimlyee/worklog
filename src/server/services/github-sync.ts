@@ -7,14 +7,15 @@ import type { GithubWaitingItem, IssueStatus } from '#src/server/db/types.ts';
 import type { IsoDate } from '#src/server/domain/calendar.ts';
 import {
   closingRefs, dayOf, deadlineOf, isPromotion, issueKey, issueRefFromUrl, missingFor, planStatusOf, priorityOf,
-  kindOfIssueType, kindOfTitle, pullRequestNumbersIn, releaseVersion, scheduleOf, summaryOf, workNotesOf,
+  kindOfIssueType, kindOfTitle, pullRequestNotes, pullRequestNumbersIn, releaseVersion, scheduleOf, summaryOf,
+  type WorkNotes,
   type GitHubIssue, type GitHubPullRequest, type GitHubRelease,
 } from '#src/server/domain/github-work.ts';
 import type { GitHubErrorCode } from '#src/server/github/client.ts';
 import type { WorkClient } from '#src/server/github/work.ts';
 import { insertEntry, type IssueLink } from '#src/server/repositories/entries.ts';
 import {
-  countHandWrittenRows, deleteProjectWork, finishSyncRun, hasHandWrittenPlanItem, insertPersonForLogin, insertSyncRun, selectEntryByGithubId, selectIssueArea, selectIssueAssigneeIds,
+  countHandWrittenRows, deleteProjectWork, fillEntryNotes, finishSyncRun, hasHandWrittenPlanItem, insertPersonForLogin, insertSyncRun, selectEntryByGithubId, selectIssueArea, selectIssueAssigneeIds,
   selectIssueAssigneeLogins, selectIssueDates, selectIssueForGithub, selectIssuesByUrl, selectLinkedProjects, selectPeopleLogins,
   selectLatestSyncRun, selectPlanItemAssigneeIds, selectPlanItemByGithubId, selectPullRequestIdsByNumbers, selectReleaseByGithubId, setEntryGithubId, setEntryKind, setIssueGithubId, setPlanItemGithub, setReleaseGithub,
   updateProjectGithub, type LinkedProject, type RemovedCopies, type SyncRunRow,
@@ -51,6 +52,8 @@ export type SyncCounts = {
   readonly entriesAdded: number;
   readonly issuesClosed: number;
   readonly releasesAdded: number;
+  /** BR-60: copied entries given notes they did not have. */
+  readonly notesAdded: number;
   readonly waiting: number;
 };
 
@@ -82,7 +85,7 @@ class DryRun extends Error {
 /** Run inside one transaction: everything a sync writes for one project. */
 class ProjectSync {
   readonly counts: MutableCounts = {
-    issuesAdded: 0, issuesUpdated: 0, planItemsAdded: 0, planItemsMoved: 0, entriesAdded: 0, issuesClosed: 0, releasesAdded: 0, waiting: 0,
+    issuesAdded: 0, issuesUpdated: 0, planItemsAdded: 0, planItemsMoved: 0, entriesAdded: 0, issuesClosed: 0, releasesAdded: 0, notesAdded: 0, waiting: 0,
   };
   readonly waiting: GithubWaitingItem[] = [];
   private readonly people = new Map<string, string>();
@@ -287,7 +290,7 @@ class ProjectSync {
   /**
    * BR-55: a merged pull request is a log entry on its merge day that fixes the issues it
    * names. The entry goes to this project; issues it names in another project get an entry
-   * there too. Each is written once and never changed afterwards.
+   * there too. Each is written once; later runs only fill in notes it lacked (BR-60).
    */
   async pullRequest(pr: GitHubPullRequest): Promise<void> {
     const named = new Map<string, string>();
@@ -314,7 +317,6 @@ class ProjectSync {
     }
 
     const workDate = dayOf(pr.mergedAt, this.timeZone);
-    const notes = workNotesOf(pr.body);
     for (const [projectId, issueIds] of byProject) {
       const githubId = projectId === this.project.id ? pr.id : `${pr.id}@${projectId}`;
       const copied = await selectEntryByGithubId(this.trx, githubId);
@@ -322,22 +324,19 @@ class ProjectSync {
         if (copied.kind === null && !copied.linksIssues) {
           await setEntryKind(this.trx, copied.id, kindOfTitle(pr.title));
         }
+        const notes = pullRequestNotes(pr.body, pr.title, copied.linksIssues);
+        if (hasNotes(notes) && (await fillEntryNotes(this.trx, copied.id, copied.linksIssues, notes, entryDescription(pr, notes, copied.linksIssues)))) {
+          this.counts.notesAdded += 1;
+        }
         continue;
       }
+      const notes = pullRequestNotes(pr.body, pr.title, issueIds.length > 0);
       const logins = pr.author === null ? await selectIssueAssigneeLogins(this.trx, issueIds) : [pr.author];
       const personIds = await this.peopleOf(logins);
       if (personIds.length === 0) {
         continue; // A bot's change nobody is assigned to: not anyone's work.
       }
-      const noteLines = (
-        [['Issue', notes.summary], ['Cause', notes.cause], ['Fix', notes.fix]] as const
-      ).flatMap(([label, text]) => (text === '' ? [] : [`${label}: ${text}`]));
-      const description = clip(
-        issueIds.length === 0 && noteLines.length > 0
-          ? `${orElse(pr.title, `#${String(pr.number)}`)}\n${noteLines.join('\n')}`
-          : orElse(pr.title, `#${String(pr.number)}`),
-        entryLimit,
-      );
+      const description = entryDescription(pr, notes, issueIds.length > 0);
       const links: IssueLink[] = issueIds.map((issueId) => ({ issueId, ...notes, resolves: true }));
       // An entry that fixes issues takes their kind; one that names none is its title's kind (BR-58).
       const values = { workDate, description, areaId: await this.firstIssueArea(issueIds), kind: issueIds.length === 0 ? kindOfTitle(pr.title) : null };
@@ -624,4 +623,17 @@ export async function getGithubSettings(db: Db, projectId: string): Promise<Gith
     since: project.githubSince,
     lastRun: (await selectLatestSyncRun(db, projectId)) ?? null,
   };
+}
+
+function hasNotes(notes: WorkNotes): boolean {
+  return notes.summary !== '' || notes.cause !== '' || notes.fix !== '';
+}
+
+/** The entry text: the title, and for an entry that fixes no issue its notes as Issue/Cause/Fix lines. */
+function entryDescription(pr: GitHubPullRequest, notes: WorkNotes, fixesIssues: boolean): string {
+  const title = orElse(pr.title, `#${String(pr.number)}`);
+  const noteLines = ([['Issue', notes.summary], ['Cause', notes.cause], ['Fix', notes.fix]] as const).flatMap(([label, text]) =>
+    text === '' ? [] : [`${label}: ${text}`],
+  );
+  return clip(fixesIssues || noteLines.length === 0 ? title : `${title}\n${noteLines.join('\n')}`, entryLimit);
 }
