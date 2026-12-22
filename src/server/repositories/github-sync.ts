@@ -197,3 +197,34 @@ export async function selectIssueArea(db: Db, issueId: string): Promise<string |
   const row = await db.selectFrom('issues').select('areaId').where('id', '=', issueId).executeTakeFirst();
   return row?.areaId ?? null;
 }
+
+/** Rows in the project that did not come from GitHub: hand-written work, notes, releases. */
+export async function countHandWrittenRows(db: Db, projectId: string): Promise<number> {
+  const counts = await Promise.all([
+    db.selectFrom('issues').select((eb) => eb.fn.countAll<string>().as('n')).where('projectId', '=', projectId).where('githubId', 'is', null).executeTakeFirstOrThrow(),
+    db.selectFrom('entries').select((eb) => eb.fn.countAll<string>().as('n')).where('projectId', '=', projectId).where('githubId', 'is', null).executeTakeFirstOrThrow(),
+    db.selectFrom('planItems').select((eb) => eb.fn.countAll<string>().as('n')).where('projectId', '=', projectId).where('githubId', 'is', null).executeTakeFirstOrThrow(),
+    db.selectFrom('notes').select((eb) => eb.fn.countAll<string>().as('n')).where('projectId', '=', projectId).executeTakeFirstOrThrow(),
+    db.selectFrom('reportNotes').select((eb) => eb.fn.countAll<string>().as('n')).where('projectId', '=', projectId).executeTakeFirstOrThrow(),
+    db.selectFrom('releases').select((eb) => eb.fn.countAll<string>().as('n')).where('projectId', '=', projectId).executeTakeFirstOrThrow(),
+  ]);
+  return counts.reduce((sum, row) => sum + Number(row.n), 0);
+}
+
+export type RemovedCopies = { readonly entries: number; readonly planItems: number; readonly plans: number; readonly issues: number; readonly pullRequests: number };
+
+/** Deletes every log entry, plan item, plan, issue and pull request of the project. Links go with them. */
+export async function deleteProjectWork(db: Db, projectId: string): Promise<RemovedCopies> {
+  const entries = await db.deleteFrom('entries').where('projectId', '=', projectId).executeTakeFirst();
+  const planItems = await db.deleteFrom('planItems').where('projectId', '=', projectId).executeTakeFirst();
+  const plans = await db.deleteFrom('plans').where('projectId', '=', projectId).executeTakeFirst();
+  const issues = await db.deleteFrom('issues').where('projectId', '=', projectId).executeTakeFirst();
+  const pullRequests = await db.deleteFrom('pullRequests').where('projectId', '=', projectId).executeTakeFirst();
+  return {
+    entries: Number(entries.numDeletedRows),
+    planItems: Number(planItems.numDeletedRows),
+    plans: Number(plans.numDeletedRows),
+    issues: Number(issues.numDeletedRows),
+    pullRequests: Number(pullRequests.numDeletedRows),
+  };
+}

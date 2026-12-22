@@ -12,17 +12,17 @@ import type { GitHubErrorCode } from '#src/server/github/client.ts';
 import type { WorkClient } from '#src/server/github/work.ts';
 import { insertEntry, type IssueLink } from '#src/server/repositories/entries.ts';
 import {
-  finishSyncRun, insertPersonForLogin, insertSyncRun, selectEntryByGithubId, selectIssueArea, selectIssueAssigneeIds,
+  countHandWrittenRows, deleteProjectWork, finishSyncRun, insertPersonForLogin, insertSyncRun, selectEntryByGithubId, selectIssueArea, selectIssueAssigneeIds,
   selectIssueAssigneeLogins, selectIssueDates, selectIssueForGithub, selectIssuesByUrl, selectLinkedProjects, selectPeopleLogins,
   selectLatestSyncRun, selectPlanItemAssigneeIds, selectPlanItemByGithubId, setEntryGithubId, setIssueGithubId, setPlanItemGithub,
-  updateProjectGithub, type LinkedProject, type SyncRunRow,
+  updateProjectGithub, type LinkedProject, type RemovedCopies, type SyncRunRow,
 } from '#src/server/repositories/github-sync.ts';
 import { insertIssue, updateIssueRow, updateIssueStatus } from '#src/server/repositories/issues.ts';
 import { getOrCreatePlan, insertPlanItem, moveItem, updatePlanItemRow, updatePlanItemStatus } from '#src/server/repositories/plans.ts';
 import { insertArea, selectAreas, selectProject } from '#src/server/repositories/projects.ts';
 import { insertPullRequest, selectPullRequestByRef } from '#src/server/repositories/pull-requests.ts';
 import { applyClosures } from './entries.ts';
-import { invalid, notFound, parseInput, type ServiceResult } from './errors.ts';
+import { conflict, invalid, notFound, parseInput, type ServiceResult } from './errors.ts';
 import { isUuid, optionalDate } from './fields.ts';
 import { gitHubMessage } from './pull-requests.ts';
 
@@ -519,6 +519,30 @@ export async function linkGithubProject(
     }
     throw error;
   }
+}
+
+/**
+ * BR-57: a project that no longer follows GitHub can drop the rows it copied, so another
+ * project can copy them instead. Refused while it still follows GitHub, and refused when it
+ * holds anything written here, so no hand-written work is ever removed.
+ */
+export async function removeGithubCopies(db: Db, projectId: string): Promise<ServiceResult<RemovedCopies>> {
+  if (!isUuid(projectId)) {
+    return notFound;
+  }
+  return await db.transaction().execute(async (trx) => {
+    const project = await selectProject(trx, projectId);
+    if (project === undefined) {
+      return notFound;
+    }
+    if (project.githubOwner !== null) {
+      return conflict('Stop following the GitHub Project first.');
+    }
+    if ((await countHandWrittenRows(trx, projectId)) > 0) {
+      return conflict('This project has work written here, so its rows are kept.');
+    }
+    return ok(await deleteProjectWork(trx, projectId));
+  });
 }
 
 export type GithubSettings = {

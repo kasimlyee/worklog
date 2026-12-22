@@ -162,6 +162,7 @@ Every task is a GitHub issue on a GitHub Project, every issue is finished by a p
 - **BR-54** An open GitHub issue is copied once it has an **assignee** and a **Target date or Week** (deadline: the Target date, else the Friday of the Week). Until then the project's settings list it as waiting, with what it lacks. Priority is the Priority field, medium when unset.
 - **BR-55** A pull request merged on or after the first day becomes a **log entry** on its merge day (app time zone) by its author, with its pull request, that fixes the issues it names (`Fixes #12`, `Closes owner/repo#3`, or linked on GitHub) with the **Issue / Cause / Fix** lines of its description. A pull request naming no issue is logged as its own work. Merges between long-lived branches (`dev` → `main`) and release-please pull requests are releases, not work. An issue closed on GitHub without a merged pull request is closed here by a log entry on the day it closed.
 - **BR-56** The sync runs **every 10 minutes** and on **Sync now** in the project's settings. Each run is recorded with what it added and what waits; a failed run keeps its reason and changes nothing.
+- **BR-57** A project that **no longer follows** a GitHub Project can **drop the rows it copied** (its log entries, plan items, issues and pull requests), so another project can follow that GitHub Project and copy them instead. This is refused while the project still follows GitHub, and refused when the project holds anything written here.
 
 ### 4.8 Deletion
 

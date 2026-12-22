@@ -41,6 +41,13 @@ Copied rows keep their GitHub id (`github_id`) and cannot be edited, moved or de
 - **Every 10 minutes:** `netlify/functions/github-sync.mts` (a Netlify scheduled function, published deploys only) calls `POST /api/github-sync` with `Authorization: Bearer $GITHUB_SYNC_SECRET`. The route syncs every linked project.
 - **Sync now:** the button in the project's settings.
 
+## Moving a GitHub Project to another notd project
+
+Copied rows belong to the project that copied them. To have another project follow the same
+GitHub Project: unlink the old project (empty the three link fields), run
+`removeGithubCopies` on it (BR-57; it refuses if the project holds anything written here),
+link the new project, and sync. The new project copies the work again from `githubSince`.
+
 ## Configuration
 
 | Variable | Purpose |

@@ -8,7 +8,7 @@ import { prDeps } from '#tests/fixtures/github.ts';
 import { testDb } from '#tests/setup/test-db.ts';
 import { createEntry, deleteEntry } from './entries.ts';
 import { fromGithubMessage } from './github-rows.ts';
-import { getGithubSettings, linkGithubProject, syncProject, type SyncDeps } from './github-sync.ts';
+import { getGithubSettings, linkGithubProject, removeGithubCopies, syncProject, type SyncDeps } from './github-sync.ts';
 import { deleteIssue, setIssueStatus, updateIssue } from './issues.ts';
 import { setPlanItemStatus } from './plans.ts';
 
@@ -231,5 +231,24 @@ describe('github sync', () => {
     expect(await linkGithubProject(testDb(), allowed, project.id, { githubOwner: '', githubProjectNumber: '', githubSince: '' }))
       .toEqual({ ok: true, value: { id: project.id } });
     expect(await getGithubSettings(testDb(), project.id)).toMatchObject({ owner: null, projectNumber: null, since: null });
+  });
+  it('BR-57: a project that stops following GitHub can drop its copies, so another project can copy the same work', async () => {
+    const first = await linkedProject();
+    const issue = anIssueOnGithub();
+    const pr = aMergedPr({ body: `Fixes #${String(issue.number)}` });
+    const work = fakeWork([issue], [pr]);
+    await syncProject(deps(work), first);
+
+    expect(await removeGithubCopies(testDb(), first.id)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    await linkGithubProject(testDb(), ['acme'], first.id, { githubOwner: '', githubProjectNumber: '', githubSince: '' });
+    expect(await removeGithubCopies(testDb(), first.id)).toEqual({ ok: true, value: { entries: 1, planItems: 1, plans: 1, issues: 1, pullRequests: 1 } });
+
+    const second = await aProject(testDb(), { githubOwner: 'acme', githubProjectNumber: 3, githubSince: since });
+    await syncProject(deps(work), { id: second.id, name: second.name, githubOwner: 'acme', githubProjectNumber: 3, githubSince: since });
+    expect(await issueRow(issue.id)).toMatchObject({ projectId: second.id, status: 'resolved' });
+
+    const handWritten = await aProject(testDb());
+    await anIssue(testDb(), handWritten.id);
+    expect(await removeGithubCopies(testDb(), handWritten.id)).toMatchObject({ ok: false, error: { code: 'conflict' } });
   });
 });
