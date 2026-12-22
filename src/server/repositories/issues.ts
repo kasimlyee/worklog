@@ -1,7 +1,7 @@
 import 'server-only';
 import { jsonArrayFrom } from 'kysely/helpers/postgres';
 import type { Db } from '#src/server/db/client.ts';
-import type { IssuePriority, IssueStatus, PrState } from '#src/server/db/types.ts';
+import type { IssuePriority, IssueStatus, PrState, WorkKind } from '#src/server/db/types.ts';
 import type { IsoDate } from '#src/server/domain/calendar.ts';
 import type { NamedRef } from './entries.ts';
 
@@ -104,6 +104,8 @@ export type IssueValues = {
   readonly areaId: string | null;
   readonly assignedOn: IsoDate;
   readonly deadline: IsoDate;
+  /** BR-58: set only by the GitHub sync; left as it is when absent. */
+  readonly kind?: WorkKind | null;
 };
 
 export async function insertIssue(db: Db, projectId: string, values: IssueValues, personIds: readonly string[]): Promise<string> {

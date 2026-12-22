@@ -466,6 +466,7 @@ const countLabels: readonly (readonly [keyof SyncCounts, string])[] = [
   ['planItemsMoved', 'plan items moved'],
   ['entriesAdded', 'log entries added'],
   ['issuesClosed', 'issues closed'],
+  ['releasesAdded', 'releases added'],
   ['waiting', 'waiting'],
 ];
 

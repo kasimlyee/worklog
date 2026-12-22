@@ -1,7 +1,7 @@
 import 'server-only';
 import { jsonArrayFrom } from 'kysely/helpers/postgres';
 import type { Db } from '#src/server/db/client.ts';
-import type { IssuePriority, PlanHorizon, PlanItemStatus } from '#src/server/db/types.ts';
+import type { IssuePriority, PlanHorizon, PlanItemStatus, WorkKind } from '#src/server/db/types.ts';
 import type { IsoDate } from '#src/server/domain/calendar.ts';
 import type { NamedRef } from './entries.ts';
 
@@ -31,6 +31,8 @@ export type ReportIssueRow = {
   readonly title: string;
   readonly areaId: string | null;
   readonly priority: IssuePriority;
+  /** BR-58 */
+  readonly kind: WorkKind | null;
   readonly assignedOn: IsoDate;
   readonly deadline: IsoDate;
   readonly resolvedOn: IsoDate | null;
@@ -135,7 +137,7 @@ export async function selectReportIssues(
       (join) => join.onTrue(),
     )
     .select([
-      'i.id', 'i.title', 'i.areaId', 'i.priority', 'i.assignedOn', 'i.deadline', 'i.resolvedOn', 'pr.number as resolvedByNumber', 'pr.title as resolvedByTitle',
+      'i.id', 'i.title', 'i.areaId', 'i.priority', 'i.kind', 'i.assignedOn', 'i.deadline', 'i.resolvedOn', 'pr.number as resolvedByNumber', 'pr.title as resolvedByTitle',
       'closing.cause', 'closing.fix',
     ])
     .select((eb) =>

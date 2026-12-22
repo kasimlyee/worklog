@@ -215,6 +215,17 @@ describe('sections', () => {
     expect(summary(buildReportModel({ ...data, releases: [release('1.0.0', '2026-11-12')] }, today))['Releases']).toBe(1);
   });
 
+  it('BR-58: the summary counts bugs fixed and features done when GitHub gave their kinds, and nothing extra otherwise', () => {
+    const data = reportData({
+      kind: 'weekly',
+      entries: [entry('feat: wallet quotes', { pr: pr(1, 'merged'), kind: 'feature' }), entry('chore: runner', { pr: pr(2, 'merged'), kind: 'task' })],
+      issues: [issue('chat crash', '2026-11-20', '2026-11-11', undefined, 'high', { kind: 'bug' }), issue('typo', '2026-11-20', '2026-11-11')],
+    });
+
+    expect(summary(buildReportModel(data, today))).toMatchObject({ Done: 4, 'Bugs fixed': 1, Features: 1 });
+    expect(summary(buildReportModel(reportData({ kind: 'weekly', entries: [entry('a')] }), today))).not.toHaveProperty('Bugs fixed');
+  });
+
   it('R-09: per person counts what each person finished, has in progress, is blocked on and is late with', () => {
     const data = reportData({
       kind: 'weekly',

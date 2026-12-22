@@ -119,7 +119,7 @@ export async function setEntryGithubId(db: Db, entryId: string, githubId: string
 }
 
 /** BR-53: whether a row came from GitHub (and so is read-only here). */
-export async function isFromGithub(db: Db, table: 'issues' | 'planItems' | 'entries', id: string): Promise<boolean> {
+export async function isFromGithub(db: Db, table: 'issues' | 'planItems' | 'entries' | 'releases', id: string): Promise<boolean> {
   const row = await db.selectFrom(table).select('githubId').where('id', '=', id).executeTakeFirst();
   return row !== undefined && row.githubId !== null;
 }
@@ -233,4 +233,34 @@ export async function deleteProjectWork(db: Db, projectId: string): Promise<Remo
     issues: Number(issues.numDeletedRows),
     pullRequests: Number(pullRequests.numDeletedRows),
   };
+}
+
+/** BR-59: a release copied from GitHub, by its GitHub id. */
+export async function selectReleaseByGithubId(db: Db, githubId: string): Promise<{ readonly id: string; readonly projectId: string } | undefined> {
+  return await db.selectFrom('releases').select(['id', 'projectId']).where('githubId', '=', githubId).executeTakeFirst();
+}
+
+export async function setReleaseGithub(db: Db, releaseId: string, githubId: string, repository: string): Promise<void> {
+  await db.updateTable('releases').set({ githubId, repository }).where('id', '=', releaseId).execute();
+}
+
+/** The project's pull request rows for these numbers in one repository. */
+export async function selectPullRequestIdsByNumbers(
+  db: Db,
+  projectId: string,
+  ref: { readonly owner: string; readonly repo: string },
+  numbers: readonly number[],
+): Promise<string[]> {
+  if (numbers.length === 0) {
+    return [];
+  }
+  const rows = await db
+    .selectFrom('pullRequests')
+    .select('id')
+    .where('projectId', '=', projectId)
+    .where((eb) => eb(eb.fn('lower', ['owner']), '=', ref.owner.toLowerCase()))
+    .where((eb) => eb(eb.fn('lower', ['repo']), '=', ref.repo.toLowerCase()))
+    .where('number', 'in', numbers)
+    .execute();
+  return rows.map((row) => row.id);
 }

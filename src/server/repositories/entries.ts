@@ -2,7 +2,7 @@ import 'server-only';
 import { sql } from 'kysely';
 import { jsonArrayFrom } from 'kysely/helpers/postgres';
 import type { Db } from '#src/server/db/client.ts';
-import type { PrState } from '#src/server/db/types.ts';
+import type { PrState, WorkKind } from '#src/server/db/types.ts';
 import type { IsoDate } from '#src/server/domain/calendar.ts';
 
 export type NamedRef = { readonly id: string; readonly name: string };
@@ -14,6 +14,8 @@ export type EntryRow = {
   readonly createdAt: string;
   readonly areaId: string | null;
   readonly areaName: string | null;
+  /** BR-58: set on entries copied from a pull request that names no issue. */
+  readonly kind: WorkKind | null;
   /** BR-46: every pull request the work went into, in the order they were given. */
   readonly pullRequests: readonly EntryPullRequestRow[];
   /** BR-17: the plan items this entry works on and the issues it works on — any number. */
@@ -78,6 +80,7 @@ export async function selectEntries(db: Db, projectId: string, filter: EntryFilt
       sql<string>`e.created_at::text`.as('createdAt'),
       'e.areaId',
       'a.name as areaName',
+      'e.kind',
     ])
     .select((eb) => [
       jsonArrayFrom(
@@ -208,6 +211,8 @@ export type EntryValues = {
   readonly workDate: IsoDate;
   readonly description: string;
   readonly areaId: string | null;
+  /** BR-58: set only by the GitHub sync; left as it is when absent. */
+  readonly kind?: WorkKind | null;
 };
 
 /** BR-44 */

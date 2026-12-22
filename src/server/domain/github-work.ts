@@ -9,6 +9,7 @@ import { addDays, isWorkingDay, today, weekStart, type IsoDate } from './calenda
 type IssuePriority = 'low' | 'medium' | 'high' | 'urgent';
 type PlanHorizon = 'day' | 'week' | 'month';
 type PlanItemStatus = 'planned' | 'in_progress' | 'done' | 'blocked';
+type WorkKind = 'bug' | 'feature' | 'task';
 
 /** A GitHub issue as the sync sees it: its own fields plus the project's field values. */
 export type GitHubIssue = {
@@ -23,6 +24,8 @@ export type GitHubIssue = {
   readonly createdAt: string;
   readonly closedAt: string | null;
   readonly assignees: readonly string[];
+  /** The organisation issue type (Bug, Feature, Task, …), when set. */
+  readonly type: string | null;
   readonly fields: ProjectFields;
 };
 
@@ -53,6 +56,17 @@ export type GitHubPullRequest = {
 };
 
 export type IssueRef = { readonly owner: string; readonly repo: string; readonly number: number };
+
+/** A published GitHub release (drafts are never read). */
+export type GitHubRelease = {
+  readonly id: string;
+  readonly owner: string;
+  readonly repo: string;
+  readonly tagName: string;
+  readonly notes: string;
+  readonly publishedAt: string;
+  readonly url: string;
+};
 
 export const summaryLimit = 2000;
 const noteLimit = 1000;
@@ -178,4 +192,43 @@ export function missingFor(issue: Pick<GitHubIssue, 'assignees' | 'fields'>): re
     missing.push('a Target date or Week');
   }
   return missing;
+}
+
+/** BR-58: the kind of work from the GitHub issue type; other or missing types are unknown. */
+export function kindOfIssueType(type: string | null): WorkKind | null {
+  const name = type?.trim().toLowerCase() ?? '';
+  return name === 'bug' || name === 'feature' || name === 'task' ? name : null;
+}
+
+/** BR-58: the kind of a pull request's work from its Conventional Commit title. */
+export function kindOfTitle(title: string): WorkKind {
+  const type = /^\s*([a-z]+)(?:\([^)]*\))?!?:/i.exec(title)?.[1]?.toLowerCase();
+  if (type === 'feat') {
+    return 'feature';
+  }
+  return type === 'fix' || type === 'perf' ? 'bug' : 'task';
+}
+
+/**
+ * BR-59: the pull request numbers a release's notes list, in this repository: links to
+ * `…/owner/repo/pull/12` or `…/owner/repo/issues/12` (semantic-release links them so), and
+ * `(#12)` after a line's text.
+ */
+export function pullRequestNumbersIn(notes: string, owner: string, repo: string): readonly number[] {
+  const numbers = new Set<number>();
+  const base = `github.com/${owner}/${repo}/`.toLowerCase();
+  for (const match of notes.matchAll(/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:pull|issues)\/(\d+)/gi)) {
+    if (`github.com/${match[1] ?? ''}/${match[2] ?? ''}/`.toLowerCase() === base) {
+      numbers.add(Number(match[3]));
+    }
+  }
+  for (const match of notes.matchAll(/\(#(\d+)\)/g)) {
+    numbers.add(Number(match[1]));
+  }
+  return [...numbers].sort((a, b) => a - b);
+}
+
+/** BR-59: how a copied release is named in notd, unique across a project's repositories. */
+export function releaseVersion(repo: string, tagName: string): string {
+  return `${repo} ${tagName}`;
 }

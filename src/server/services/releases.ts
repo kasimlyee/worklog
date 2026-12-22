@@ -9,6 +9,7 @@ import {
   deleteReleaseRow, insertRelease, selectReleases, updateReleaseRow, type ReleaseRow,
 } from '#src/server/repositories/releases.ts';
 import { invalid, notFound, parseInput, type ServiceResult } from './errors.ts';
+import { refuseIfFromGithub } from './github-rows.ts';
 import { idList, isUuid, oneOf, optionalDate, optionalText, requiredText } from './fields.ts';
 import { renderMarkdown } from './markdown.ts';
 import { toPullRequest, type PullRequest } from './pull-requests.ts';
@@ -95,13 +96,20 @@ export async function createRelease(db: Db, projectId: string, input: unknown): 
 }
 
 export async function updateRelease(db: Db, projectId: string, releaseId: string, input: unknown): Promise<ServiceResult<{ readonly id: string }>> {
-  return isUuid(releaseId) ? await saveRelease(db, projectId, releaseId, input) : notFound;
+  if (!isUuid(releaseId)) {
+    return notFound;
+  }
+  return (await refuseIfFromGithub(db, 'releases', releaseId)) ?? (await saveRelease(db, projectId, releaseId, input));
 }
 
 /** BR-36. Notes attached to it stay, detached. */
 export async function deleteRelease(db: Db, projectId: string, releaseId: string): Promise<ServiceResult<null>> {
   if (!isUuid(releaseId)) {
     return notFound;
+  }
+  const fromGithub = await refuseIfFromGithub(db, 'releases', releaseId);
+  if (fromGithub !== null) {
+    return fromGithub;
   }
   return (await deleteReleaseRow(db, projectId, releaseId)) ? ok(null) : notFound;
 }

@@ -1,4 +1,4 @@
-import type { PrState } from '#src/server/db/types.ts';
+import type { PrState, WorkKind } from '#src/server/db/types.ts';
 import { addDays, formatDate, formatShortDate, isoWeek, rangeLabel, weekStart, type IsoDate } from '#src/server/domain/calendar.ts';
 import { issueDeadline, openDeadline, overdueCutoff } from '#src/server/domain/deadlines.ts';
 import { reportPeriodLabel } from '#src/server/domain/report-periods.ts';
@@ -78,6 +78,8 @@ type DoneThing = {
   readonly tag: StatusTag;
   readonly people: readonly string[];
   readonly prs: readonly PrRef[];
+  /** BR-58: bug, feature or task when GitHub says so. */
+  readonly kind: WorkKind | null;
 };
 
 /** "What was done" from the entry that finished an item: its text after a first line that only repeats the title. */
@@ -107,6 +109,7 @@ function finishedThings(data: ReportData): readonly DoneThing[] {
       tag: fixedTag(issue),
       people: names(issue.assignees),
       prs: prsOf(entries),
+      kind: issue.kind,
     };
   });
   // A plan item that worked on an issue fixed in the period is that issue: shown once (R-06).
@@ -123,6 +126,7 @@ function finishedThings(data: ReportData): readonly DoneThing[] {
         tag: doneTag,
         people: names(item.assignees),
         prs: prsOf(entries),
+        kind: null,
       };
     });
   const loose = entriesFor((entry) => entry.planItems.length === 0 && entry.issues.length === 0).map((entry): DoneThing => {
@@ -136,6 +140,7 @@ function finishedThings(data: ReportData): readonly DoneThing[] {
       tag: doneTag,
       people: names(entry.people),
       prs: entry.pullRequests,
+      kind: entry.kind,
     };
   });
   return [...issues, ...items, ...loose].sort((a, b) => thenBy(a.date.localeCompare(b.date), a.title.localeCompare(b.title)));
@@ -316,12 +321,22 @@ function mergedPrCount(data: ReportData): number {
 }
 
 /** R-13: the key numbers. */
+function kindCounts(done: readonly DoneThing[]): ReportSection['summary'] {
+  const count = (kind: WorkKind): number => done.filter((thing) => thing.kind === kind).length;
+  return [
+    { label: 'Bugs fixed', value: count('bug') },
+    { label: 'Features', value: count('feature') },
+  ].filter((item) => item.value > 0);
+}
+
 function summarySection(data: ReportData, done: readonly DoneThing[], open: ReturnType<typeof openWork>): ReportSection {
   return section(
     'Summary',
     [],
     [
       { label: 'Done', value: done.length },
+      // BR-58: shown only when GitHub gave kinds, so hand-written projects read as before.
+      ...kindCounts(done),
       { label: 'In progress', value: open.inProgress.length },
       { label: 'Blocked', value: open.blocked.length },
       { label: 'Overdue', value: open.overdue.length },

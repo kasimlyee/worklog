@@ -2,7 +2,7 @@ import 'server-only';
 import * as z from 'zod';
 import { err, ok, type Result } from '#src/lib/result.ts';
 import { parseIsoDate, type IsoDate } from '#src/server/domain/calendar.ts';
-import type { GitHubIssue, GitHubPullRequest, ProjectFields } from '#src/server/domain/github-work.ts';
+import type { GitHubIssue, GitHubPullRequest, GitHubRelease, ProjectFields } from '#src/server/domain/github-work.ts';
 import type { GitHubErrorCode } from './client.ts';
 
 /*
@@ -24,6 +24,8 @@ export type WorkClient = {
     repo: string,
     since: IsoDate,
   ) => Promise<Result<readonly GitHubPullRequest[], GitHubErrorCode>>;
+  /** BR-59: releases published on or after `since`, newest first. */
+  readonly fetchReleases: (owner: string, repo: string, since: IsoDate) => Promise<Result<readonly GitHubRelease[], GitHubErrorCode>>;
 };
 
 type ClientOptions = {
@@ -55,6 +57,7 @@ const issueContent = z.object({
   closedAt: z.string().nullable(),
   repository: z.object({ name: z.string(), owner: login }),
   assignees: z.object({ nodes: z.array(login) }),
+  issueType: z.object({ name: z.string() }).nullish(),
 });
 
 const projectItem = z.object({
@@ -93,6 +96,21 @@ const searchPage = z.object({
   search: z.object({ pageInfo, nodes: z.array(z.union([pullRequestNode, z.looseObject({})])) }),
 });
 
+const releaseNode = z.object({
+  id: z.string(),
+  tagName: z.string(),
+  description: z.string().nullable(),
+  publishedAt: z.string().nullable(),
+  isDraft: z.boolean(),
+  url: z.string(),
+});
+
+const releasesPage = z.object({
+  repository: z
+    .object({ releases: z.object({ pageInfo, nodes: z.array(releaseNode.nullable()) }) })
+    .nullable(),
+});
+
 const graphQlAnswer = z.object({
   data: z.unknown().optional(),
   errors: z.array(z.object({ type: z.string().optional(), message: z.string() })).optional(),
@@ -112,6 +130,7 @@ const projectQuery = `query($owner: String!, $number: Int!, $after: String) {
               id url number title body state createdAt closedAt
               repository { name owner { login } }
               assignees(first: 10) { nodes { login } }
+              issueType { name }
             }
           }
           fieldValues(first: 30) {
@@ -137,6 +156,15 @@ const pullRequestQuery = `query($q: String!, $after: String) {
         repository { name owner { login } }
         closingIssuesReferences(first: 20) { nodes { url } }
       }
+    }
+  }
+}`;
+
+const releasesQuery = `query($owner: String!, $repo: String!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    releases(first: 50, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) {
+      pageInfo { hasNextPage endCursor }
+      nodes { id tagName description publishedAt isDraft url }
     }
   }
 }`;
@@ -241,6 +269,7 @@ export function createWorkClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 
             createdAt: issue.createdAt,
             closedAt: issue.closedAt,
             assignees: issue.assignees.nodes.map((node) => node.login),
+            type: issue.issueType?.name ?? null,
             fields: fieldsOf(item?.fieldValues.nodes ?? []),
           });
         }
@@ -284,6 +313,41 @@ export function createWorkClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 
         after = parsed.data.search.pageInfo.hasNextPage ? parsed.data.search.pageInfo.endCursor : null;
       } while (after !== null);
       return ok(pulls);
+    },
+
+    fetchReleases: async (owner, repo, since) => {
+      const releases: GitHubRelease[] = [];
+      let after: string | null = null;
+      do {
+        const answer = await graphql(releasesQuery, { owner, repo, after });
+        if (!answer.ok) {
+          return answer;
+        }
+        const parsed = releasesPage.safeParse(answer.value);
+        if (!parsed.success) {
+          return err('invalid_response');
+        }
+        const page = parsed.data.repository?.releases;
+        if (page === undefined) {
+          return err('not_found_or_no_access');
+        }
+        let older = false;
+        for (const node of page.nodes) {
+          if (node === null || node.isDraft || node.publishedAt === null) {
+            continue;
+          }
+          if (node.publishedAt.slice(0, 10) < since) {
+            older = true;
+            continue;
+          }
+          releases.push({
+            id: node.id, owner, repo, tagName: node.tagName, notes: node.description ?? '', publishedAt: node.publishedAt, url: node.url,
+          });
+        }
+        // Newest first: once a page reaches releases before `since`, later pages are older still.
+        after = page.pageInfo.hasNextPage && !older ? page.pageInfo.endCursor : null;
+      } while (after !== null);
+      return ok(releases);
     },
   };
 }

@@ -7,7 +7,8 @@ import type { GithubWaitingItem, IssueStatus } from '#src/server/db/types.ts';
 import type { IsoDate } from '#src/server/domain/calendar.ts';
 import {
   closingRefs, dayOf, deadlineOf, isPromotion, issueKey, issueRefFromUrl, missingFor, planStatusOf, priorityOf,
-  scheduleOf, summaryOf, workNotesOf, type GitHubIssue, type GitHubPullRequest,
+  kindOfIssueType, kindOfTitle, pullRequestNumbersIn, releaseVersion, scheduleOf, summaryOf, workNotesOf,
+  type GitHubIssue, type GitHubPullRequest, type GitHubRelease,
 } from '#src/server/domain/github-work.ts';
 import type { GitHubErrorCode } from '#src/server/github/client.ts';
 import type { WorkClient } from '#src/server/github/work.ts';
@@ -15,13 +16,14 @@ import { insertEntry, type IssueLink } from '#src/server/repositories/entries.ts
 import {
   countHandWrittenRows, deleteProjectWork, finishSyncRun, hasHandWrittenPlanItem, insertPersonForLogin, insertSyncRun, selectEntryByGithubId, selectIssueArea, selectIssueAssigneeIds,
   selectIssueAssigneeLogins, selectIssueDates, selectIssueForGithub, selectIssuesByUrl, selectLinkedProjects, selectPeopleLogins,
-  selectLatestSyncRun, selectPlanItemAssigneeIds, selectPlanItemByGithubId, setEntryGithubId, setIssueGithubId, setPlanItemGithub,
+  selectLatestSyncRun, selectPlanItemAssigneeIds, selectPlanItemByGithubId, selectPullRequestIdsByNumbers, selectReleaseByGithubId, setEntryGithubId, setIssueGithubId, setPlanItemGithub, setReleaseGithub,
   updateProjectGithub, type LinkedProject, type RemovedCopies, type SyncRunRow,
 } from '#src/server/repositories/github-sync.ts';
 import { insertIssue, updateIssueRow, updateIssueStatus } from '#src/server/repositories/issues.ts';
 import { deletePlanItemRow, getOrCreatePlan, insertPlanItem, moveItem, updatePlanItemRow, updatePlanItemStatus } from '#src/server/repositories/plans.ts';
 import { insertArea, selectAreas, selectProject } from '#src/server/repositories/projects.ts';
 import { insertPullRequest, selectPullRequestByRef } from '#src/server/repositories/pull-requests.ts';
+import { insertRelease, updateReleaseRow } from '#src/server/repositories/releases.ts';
 import { applyClosures } from './entries.ts';
 import { conflict, invalid, notFound, parseInput, type ServiceResult } from './errors.ts';
 import { isUuid, optionalDate } from './fields.ts';
@@ -48,6 +50,7 @@ export type SyncCounts = {
   readonly planItemsMoved: number;
   readonly entriesAdded: number;
   readonly issuesClosed: number;
+  readonly releasesAdded: number;
   readonly waiting: number;
 };
 
@@ -59,6 +62,8 @@ const issueTitleLimit = 200;
 const planTitleLimit = 300;
 const prTitleLimit = 500;
 const entryLimit = 2000;
+const releaseVersionLimit = 50;
+const releaseNotesLimit = 20000;
 
 /** The text, or the fallback when the text is blank. */
 const orElse = (text: string, fallback: string): string => (text.trim() === '' ? fallback : text.trim());
@@ -77,7 +82,7 @@ class DryRun extends Error {
 /** Run inside one transaction: everything a sync writes for one project. */
 class ProjectSync {
   readonly counts: MutableCounts = {
-    issuesAdded: 0, issuesUpdated: 0, planItemsAdded: 0, planItemsMoved: 0, entriesAdded: 0, issuesClosed: 0, waiting: 0,
+    issuesAdded: 0, issuesUpdated: 0, planItemsAdded: 0, planItemsMoved: 0, entriesAdded: 0, issuesClosed: 0, releasesAdded: 0, waiting: 0,
   };
   readonly waiting: GithubWaitingItem[] = [];
   private readonly people = new Map<string, string>();
@@ -170,6 +175,7 @@ class ProjectSync {
       priority: priorityOf(issue.fields),
       externalUrl: issue.url,
       areaId: await this.area(projectId, issue.fields.area),
+      kind: kindOfIssueType(issue.type),
     };
 
     let issueId: string;
@@ -329,7 +335,8 @@ class ProjectSync {
         entryLimit,
       );
       const links: IssueLink[] = issueIds.map((issueId) => ({ issueId, ...notes, resolves: true }));
-      const values = { workDate, description, areaId: await this.firstIssueArea(issueIds) };
+      // An entry that fixes issues takes their kind; one that names none is its title's kind (BR-58).
+      const values = { workDate, description, areaId: await this.firstIssueArea(issueIds), kind: issueIds.length === 0 ? kindOfTitle(pr.title) : null };
       const entryLinks = { personIds, pullRequestIds: [await this.pullRequestId(projectId, pr)], planItems: [], issues: links };
       const entryId = await insertEntry(this.trx, projectId, values, entryLinks);
       await setEntryGithubId(this.trx, entryId, githubId);
@@ -377,28 +384,60 @@ class ProjectSync {
     this.counts.entriesAdded += 1;
     this.counts.issuesClosed += 1;
   }
+
+  /**
+   * BR-59: a published GitHub release is a released notd release named by its repository and
+   * tag, on the day it was published, with its notes and the pull requests they list.
+   */
+  async release(release: GitHubRelease): Promise<void> {
+    const ref = { owner: release.owner, repo: release.repo };
+    const existing = await selectReleaseByGithubId(this.trx, release.id);
+    const projectId = existing?.projectId ?? this.project.id;
+    const numbers = pullRequestNumbersIn(release.notes, release.owner, release.repo);
+    const pullRequestIds = await selectPullRequestIdsByNumbers(this.trx, projectId, ref, numbers);
+    const values = {
+      version: clip(releaseVersion(release.repo, release.tagName), releaseVersionLimit),
+      status: 'released' as const,
+      targetDate: null,
+      releasedOn: dayOf(release.publishedAt, this.timeZone),
+      notes: clip(release.notes, releaseNotesLimit),
+    };
+    if (existing !== undefined) {
+      await updateReleaseRow(this.trx, projectId, existing.id, values, pullRequestIds);
+      return;
+    }
+    const releaseId = await insertRelease(this.trx, projectId, values, pullRequestIds);
+    await setReleaseGithub(this.trx, releaseId, release.id, `${release.owner}/${release.repo}`);
+    this.counts.releasesAdded += 1;
+  }
 }
 
 export type SyncError = { readonly code: 'github'; readonly message: string };
 
-async function fetchWork(
-  deps: SyncDeps,
-  project: LinkedProject,
-): Promise<{ ok: true; issues: readonly GitHubIssue[]; pulls: readonly GitHubPullRequest[] } | { ok: false; code: GitHubErrorCode }> {
+type Work = { readonly issues: readonly GitHubIssue[]; readonly pulls: readonly GitHubPullRequest[]; readonly releases: readonly GitHubRelease[] };
+
+async function fetchWork(deps: SyncDeps, project: LinkedProject): Promise<({ ok: true } & Work) | { ok: false; code: GitHubErrorCode }> {
   const snapshot = await deps.work.fetchProject(project.githubOwner, project.githubProjectNumber);
   if (!snapshot.ok) {
     return { ok: false, code: snapshot.error };
   }
   const pulls: GitHubPullRequest[] = [];
+  const releases: GitHubRelease[] = [];
   for (const repository of snapshot.value.repositories) {
     const merged = await deps.work.fetchMergedPullRequests(repository.owner, repository.repo, project.githubSince);
     if (!merged.ok) {
       return { ok: false, code: merged.error };
     }
     pulls.push(...merged.value.filter((pr) => !isPromotion(pr)));
+    const published = await deps.work.fetchReleases(repository.owner, repository.repo, project.githubSince);
+    if (!published.ok) {
+      return { ok: false, code: published.error };
+    }
+    releases.push(...published.value);
   }
   pulls.sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
-  return { ok: true, issues: snapshot.value.issues, pulls };
+  releases.sort((a, b) => a.publishedAt.localeCompare(b.publishedAt));
+  return { ok: true, issues: snapshot.value.issues, pulls, releases };
 }
 
 /** BR-51…BR-56: brings one project in line with its GitHub Project. `dryRun` counts and writes nothing. */
@@ -441,6 +480,9 @@ export async function syncProject(
       }
       for (const issue of work.issues) {
         await sync.closedWithoutPullRequest(issue);
+      }
+      for (const release of work.releases) {
+        await sync.release(release);
       }
       const result: SyncSummary = { project: project.name, counts: { ...sync.counts }, waiting: sync.waiting };
       if (dryRun) {

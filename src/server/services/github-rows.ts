@@ -9,7 +9,7 @@ export const fromGithubMessage = 'This comes from GitHub. Change it there; the n
 /** BR-53: a refusal when the row came from GitHub, else null. */
 export async function refuseIfFromGithub(
   db: Db,
-  table: 'issues' | 'planItems' | 'entries',
+  table: 'issues' | 'planItems' | 'entries' | 'releases',
   id: string,
 ): Promise<{ readonly ok: false; readonly error: ServiceError } | null> {
   return (await isFromGithub(db, table, id)) ? conflict(fromGithubMessage) : null;

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { isoDate } from './calendar.ts';
 import {
-  closingRefs, dayOf, deadlineOf, isPromotion, issueKey, issueRefFromUrl, missingFor, planStatusOf, priorityOf, scheduleOf, summaryOf,
-  workNotesOf, type ProjectFields,
+  closingRefs, dayOf, deadlineOf, isPromotion, issueKey, issueRefFromUrl, kindOfIssueType, kindOfTitle, missingFor, planStatusOf, priorityOf,
+  pullRequestNumbersIn, releaseVersion, scheduleOf, summaryOf, workNotesOf, type ProjectFields,
 } from './github-work.ts';
 
 const fields = (overrides: Partial<ProjectFields> = {}): ProjectFields => ({
@@ -68,5 +68,22 @@ describe('github work', () => {
     expect(scheduleOf(fields({ targetDate: isoDate('2026-12-22') }))).toEqual({ horizon: 'day', periodStart: '2026-12-22', dueDate: '2026-12-22' });
     expect(scheduleOf(fields({ targetDate: isoDate('2026-12-26') }))).toEqual({ horizon: 'week', periodStart: '2026-12-21', dueDate: '2026-12-25' });
     expect(scheduleOf(fields())).toBeNull();
+  });
+  it('BR-58: the kind of work comes from the issue type, or from a pull request title', () => {
+    expect(['Bug', ' feature ', 'TASK', 'Epic', null].map(kindOfIssueType)).toEqual(['bug', 'feature', 'task', null, null]);
+    expect(['feat: x', 'feat(admin)!: x', 'fix: x', 'perf(api): x', 'chore: x', 'docs: x', 'Update README'].map(kindOfTitle))
+      .toEqual(['feature', 'feature', 'bug', 'bug', 'task', 'task', 'task']);
+  });
+
+  it('BR-59: a release names its repository and tag, and lists the pull requests its notes link in that repository', () => {
+    const notes = [
+      '* wallet quotes ([#178](https://github.com/acme/app/issues/178)) ([c90b456](https://github.com/acme/app/commit/c90b456))',
+      '* chat (https://github.com/acme/app/pull/182)',
+      '* other repo (https://github.com/acme/web/pull/9)',
+      '* plain (#190)',
+    ].join('\n');
+    expect(pullRequestNumbersIn(notes, 'acme', 'app')).toEqual([178, 182, 190]);
+    expect(pullRequestNumbersIn('', 'acme', 'app')).toEqual([]);
+    expect(releaseVersion('nestly_server', 'v2.1.0')).toBe('nestly_server v2.1.0');
   });
 });

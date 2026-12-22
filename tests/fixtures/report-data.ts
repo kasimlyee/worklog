@@ -34,6 +34,7 @@ type EntryOptions = {
   readonly issueIds?: readonly string[];
   readonly fixes?: readonly string[];
   readonly createdAt?: string;
+  readonly kind?: EntryRow['kind'];
 };
 
 type PrOption = { readonly id: string; readonly number: number; readonly title: string; readonly state: PrState; readonly repo?: string };
@@ -47,6 +48,7 @@ export function entry(description: string, options: EntryOptions = {}): EntryRow
     createdAt: options.createdAt ?? '2026-11-10 08:00:00+00',
     areaId: options.area?.id ?? null,
     areaName: null,
+    kind: options.kind ?? null,
     pullRequests: prs.map((pr) => ({ id: pr.id, owner: 'acme', repo: pr.repo ?? 'app', number: pr.number, title: pr.title, state: pr.state })),
     planItems: [...new Set([...(options.planItemIds ?? []), ...(options.finishes ?? [])])].map((id) => ({
       id,
@@ -77,13 +79,17 @@ export function issue(
   resolvedOn: string | null = null,
   assignees = [person('Grace')],
   priority: ReportIssueRow['priority'] = 'medium',
-  extra: { readonly assignedOn?: string; readonly resolvedBy?: PrFixture; readonly cause?: string; readonly fix?: string; readonly area?: { readonly id: string } | null } = {},
+  extra: {
+    readonly assignedOn?: string; readonly resolvedBy?: PrFixture; readonly cause?: string; readonly fix?: string;
+    readonly area?: { readonly id: string } | null; readonly kind?: ReportIssueRow['kind'];
+  } = {},
 ): ReportIssueRow {
   return {
     id: nextId(),
     title,
     areaId: extra.area?.id ?? null,
     priority,
+    kind: extra.kind ?? null,
     // Assigned before the fixture periods unless a test says otherwise.
     assignedOn: isoDate(extra.assignedOn ?? '2026-10-01'),
     deadline: isoDate(deadline),

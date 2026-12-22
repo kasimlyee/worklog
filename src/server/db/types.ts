@@ -15,6 +15,8 @@ export type PlanHorizon = 'day' | 'week' | 'month';
 export type PlanItemStatus = 'planned' | 'in_progress' | 'done' | 'blocked';
 export type IssueStatus = 'open' | 'in_progress' | 'resolved';
 export type IssuePriority = 'low' | 'medium' | 'high' | 'urgent';
+/** BR-58: the kind of work, from GitHub. Null when unknown or written here. */
+export type WorkKind = 'bug' | 'feature' | 'task';
 export type PrState = 'open' | 'closed' | 'merged';
 export type ReleaseStatus = 'planned' | 'released';
 export type ReportKind = 'daily' | 'weekly' | 'monthly';
@@ -85,6 +87,8 @@ export type IssuesTable = {
   resolvedOn: DateColumn | null;
   /** BR-53: set on issues copied from GitHub, which are read-only here. */
   githubId: Generated<string | null>;
+  /** BR-58 */
+  kind: Generated<WorkKind | null>;
   createdAt: CreatedAt;
   updatedAt: Timestamp;
 };
@@ -147,6 +151,8 @@ export type EntriesTable = {
   issueId: string | null;
   /** BR-53 */
   githubId: Generated<string | null>;
+  /** BR-58: from the pull request title when it names no issue. */
+  kind: Generated<WorkKind | null>;
   createdAt: CreatedAt;
   updatedAt: Timestamp;
 };
@@ -193,6 +199,9 @@ export type ReleasesTable = {
   targetDate: DateColumn | null;
   releasedOn: DateColumn | null;
   notes: Generated<string>;
+  /** BR-59: set on releases copied from GitHub, which are read-only here. */
+  githubId: Generated<string | null>;
+  repository: Generated<string | null>;
   createdAt: CreatedAt;
   updatedAt: Timestamp;
 };
@@ -299,7 +308,7 @@ export const schemaContract = {
   pullRequests: { id: uuid, projectId: uuid, owner: text, repo: text, number: int, title: text, state: userEnum(), fetchedAt: tz, createdAt: tz },
   issues: {
     id: uuid, projectId: uuid, areaId: uuidNull, resolvedByPrId: uuidNull, title: text, description: text, externalUrl: textNull,
-    status: userEnum(), priority: userEnum(), assignedOn: date, deadline: date, resolvedOn: dateNull, githubId: textNull, createdAt: tz, updatedAt: tz,
+    status: userEnum(), priority: userEnum(), assignedOn: date, deadline: date, resolvedOn: dateNull, githubId: textNull, kind: textNull, createdAt: tz, updatedAt: tz,
   },
   issueAssignees: { issueId: uuid, personId: uuid },
   plans: { id: uuid, projectId: uuid, horizon: userEnum(), periodStart: date, createdAt: tz },
@@ -311,7 +320,7 @@ export const schemaContract = {
   planItemMoves: { id: uuid, planItemId: uuid, fromPlanId: uuid, toPlanId: uuid, fromDue: date, toDue: date, movedAt: tz },
   entries: {
     id: uuid, projectId: uuid, workDate: date, description: text, areaId: uuidNull, pullRequestId: uuidNull,
-    planItemId: uuidNull, issueId: uuidNull, githubId: textNull, createdAt: tz, updatedAt: tz,
+    planItemId: uuidNull, issueId: uuidNull, githubId: textNull, kind: textNull, createdAt: tz, updatedAt: tz,
   },
   entryPeople: { entryId: uuid, personId: uuid },
   entryIssues: { projectId: uuid, entryId: uuid, issueId: uuid, summary: text, cause: text, fix: text, resolves: { type: 'boolean', nullable: false } },
@@ -319,7 +328,7 @@ export const schemaContract = {
   entryPullRequests: { projectId: uuid, entryId: uuid, pullRequestId: uuid },
   releases: {
     id: uuid, projectId: uuid, version: text, status: userEnum(), targetDate: dateNull, releasedOn: dateNull,
-    notes: text, createdAt: tz, updatedAt: tz,
+    notes: text, githubId: textNull, repository: textNull, createdAt: tz, updatedAt: tz,
   },
   releasePullRequests: { projectId: uuid, releaseId: uuid, pullRequestId: uuid },
   notes: { id: uuid, projectId: uuid, releaseId: uuidNull, pullRequestId: uuidNull, title: text, body: text, createdAt: tz, updatedAt: tz },

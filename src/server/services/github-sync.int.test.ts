@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { err, ok } from '#src/lib/result.ts';
 import { isoDate, type IsoDate } from '#src/server/domain/calendar.ts';
-import type { GitHubIssue, GitHubPullRequest, ProjectFields } from '#src/server/domain/github-work.ts';
+import type { GitHubIssue, GitHubPullRequest, GitHubRelease, ProjectFields } from '#src/server/domain/github-work.ts';
 import type { WorkClient } from '#src/server/github/work.ts';
 import { aPerson, aPlanItem, aProject, anIssue } from '#tests/fixtures/builders.ts';
 import { prDeps } from '#tests/fixtures/github.ts';
 import { testDb } from '#tests/setup/test-db.ts';
 import { createEntry, deleteEntry } from './entries.ts';
+import { deleteRelease, updateRelease } from './releases.ts';
 import { fromGithubMessage } from './github-rows.ts';
 import { getGithubSettings, linkGithubProject, removeGithubCopies, syncProject, type SyncDeps } from './github-sync.ts';
 import { deleteIssue, setIssueStatus, updateIssue } from './issues.ts';
@@ -30,6 +31,7 @@ function anIssueOnGithub(overrides: Partial<GitHubIssue> = {}): GitHubIssue {
     createdAt: '2026-12-21T07:00:00Z',
     closedAt: null,
     assignees: ['ali-dev'],
+    type: null,
     fields: { ...noFields, area: 'FE', week: isoDate('2026-12-21') },
     ...overrides,
   };
@@ -53,8 +55,10 @@ function aMergedPr(overrides: Partial<GitHubPullRequest> = {}): GitHubPullReques
   };
 }
 
-function fakeWork(issues: readonly GitHubIssue[], pulls: readonly GitHubPullRequest[] = []): WorkClient {
+function fakeWork(issues: readonly GitHubIssue[], pulls: readonly GitHubPullRequest[] = [], releases: readonly GitHubRelease[] = []): WorkClient {
   return {
+    fetchReleases: (_owner: string, _repo: string, from: IsoDate) =>
+      Promise.resolve(ok(releases.filter((release) => release.publishedAt.slice(0, 10) >= from))),
     fetchProject: () => Promise.resolve(ok({ title: 'App', repositories: [{ owner: 'acme', repo: 'app' }], issues })),
     fetchMergedPullRequests: (_owner: string, _repo: string, from: IsoDate) =>
       Promise.resolve(ok(pulls.filter((pr) => pr.mergedAt.slice(0, 10) >= from))),
@@ -282,5 +286,47 @@ describe('github sync', () => {
     const handWritten = await aProject(testDb());
     await anIssue(testDb(), handWritten.id);
     expect(await removeGithubCopies(testDb(), handWritten.id)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+  });
+  it('BR-58: a copied issue keeps its GitHub issue type, and a pull request naming no issue takes its title\'s kind', async () => {
+    const project = await linkedProject();
+    const bug = anIssueOnGithub({ type: 'Bug' });
+    const odd = anIssueOnGithub({ type: 'Epic' });
+    const feature = aMergedPr({ title: 'feat(admin): add the app switch' });
+    const chore = aMergedPr({ title: 'chore: bump the runner' });
+
+    await syncProject(deps(fakeWork([bug, odd], [feature, chore])), project);
+
+    expect(await issueRow(bug.id)).toMatchObject({ kind: 'bug' });
+    expect(await issueRow(odd.id)).toMatchObject({ kind: null });
+    const kinds = await testDb().selectFrom('entries').select(['githubId', 'kind']).where('githubId', 'in', [feature.id, chore.id]).orderBy('githubId').execute();
+    expect(kinds).toEqual([{ githubId: feature.id, kind: 'feature' }, { githubId: chore.id, kind: 'task' }].sort((a, b) => a.githubId.localeCompare(b.githubId)));
+  });
+
+  it('BR-59: a published release is copied once, with the pull requests its notes list, and cannot be changed here', async () => {
+    const project = await linkedProject();
+    const listed = aMergedPr({ number: 401, title: 'feat: wallet quotes' });
+    const other = aMergedPr({ number: 402, title: 'fix: chat' });
+    const release: GitHubRelease = {
+      id: 'RE_1', owner: 'acme', repo: 'app', tagName: 'v1.1.0', publishedAt: '2026-12-22T19:30:00Z', url: 'https://github.com/acme/app/releases/tag/v1.1.0',
+      notes: '### Features\n\n* wallet quotes ([#401](https://github.com/acme/app/issues/401)) ([abc1234](https://github.com/acme/app/commit/abc1234))\n',
+    };
+    const old: GitHubRelease = { ...release, id: 'RE_0', tagName: 'v1.0.0', publishedAt: '2026-12-01T10:00:00Z' };
+
+    await syncProject(deps(fakeWork([], [listed, other], [release, old])), project);
+    await syncProject(deps(fakeWork([], [listed, other], [release, old])), project);
+
+    const rows = await testDb().selectFrom('releases').selectAll().where('projectId', '=', project.id).execute();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ version: 'app v1.1.0', status: 'released', releasedOn: '2026-12-22', githubId: 'RE_1', repository: 'acme/app' });
+    const linked = await testDb()
+      .selectFrom('releasePullRequests as rp')
+      .innerJoin('pullRequests as pr', 'pr.id', 'rp.pullRequestId')
+      .select('pr.number')
+      .where('rp.releaseId', '=', rows[0]?.id ?? '')
+      .execute();
+    expect(linked).toEqual([{ number: 401 }]);
+    const id = rows[0]?.id ?? '';
+    expect(await updateRelease(testDb(), project.id, id, { version: 'x', status: 'planned' })).toMatchObject({ ok: false, error: { code: 'conflict', message: fromGithubMessage } });
+    expect(await deleteRelease(testDb(), project.id, id)).toMatchObject({ ok: false, error: { code: 'conflict' } });
   });
 });
