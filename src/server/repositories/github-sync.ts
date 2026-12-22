@@ -1,7 +1,7 @@
 import 'server-only';
 import { sql } from 'kysely';
 import type { Db } from '#src/server/db/client.ts';
-import type { GithubWaitingItem, IssueStatus, PlanItemStatus } from '#src/server/db/types.ts';
+import type { GithubWaitingItem, IssueStatus, PlanItemStatus, WorkKind } from '#src/server/db/types.ts';
 import type { IsoDate } from '#src/server/domain/calendar.ts';
 
 /** BR-51: projects that follow a GitHub Project. */
@@ -110,8 +110,21 @@ export async function setPlanItemGithub(db: Db, itemId: string, githubId: string
   await db.updateTable('planItems').set({ githubId, status, updatedAt: new Date() }).where('id', '=', itemId).execute();
 }
 
-export async function selectEntryByGithubId(db: Db, githubId: string): Promise<{ readonly id: string } | undefined> {
-  return await db.selectFrom('entries').select('id').where('githubId', '=', githubId).executeTakeFirst();
+export async function selectEntryByGithubId(
+  db: Db,
+  githubId: string,
+): Promise<{ readonly id: string; readonly kind: WorkKind | null; readonly linksIssues: boolean } | undefined> {
+  return await db
+    .selectFrom('entries as e')
+    .select(['e.id', 'e.kind'])
+    .select((eb) => eb.exists(eb.selectFrom('entryIssues as ei').select('ei.entryId').whereRef('ei.entryId', '=', 'e.id')).$castTo<boolean>().as('linksIssues'))
+    .where('e.githubId', '=', githubId)
+    .executeTakeFirst();
+}
+
+/** BR-58: fills in the kind of an entry copied before kinds were read. */
+export async function setEntryKind(db: Db, entryId: string, kind: WorkKind): Promise<void> {
+  await db.updateTable('entries').set({ kind }).where('id', '=', entryId).where('kind', 'is', null).execute();
 }
 
 export async function setEntryGithubId(db: Db, entryId: string, githubId: string): Promise<void> {

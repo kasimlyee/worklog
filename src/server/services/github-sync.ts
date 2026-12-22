@@ -16,7 +16,7 @@ import { insertEntry, type IssueLink } from '#src/server/repositories/entries.ts
 import {
   countHandWrittenRows, deleteProjectWork, finishSyncRun, hasHandWrittenPlanItem, insertPersonForLogin, insertSyncRun, selectEntryByGithubId, selectIssueArea, selectIssueAssigneeIds,
   selectIssueAssigneeLogins, selectIssueDates, selectIssueForGithub, selectIssuesByUrl, selectLinkedProjects, selectPeopleLogins,
-  selectLatestSyncRun, selectPlanItemAssigneeIds, selectPlanItemByGithubId, selectPullRequestIdsByNumbers, selectReleaseByGithubId, setEntryGithubId, setIssueGithubId, setPlanItemGithub, setReleaseGithub,
+  selectLatestSyncRun, selectPlanItemAssigneeIds, selectPlanItemByGithubId, selectPullRequestIdsByNumbers, selectReleaseByGithubId, setEntryGithubId, setEntryKind, setIssueGithubId, setPlanItemGithub, setReleaseGithub,
   updateProjectGithub, type LinkedProject, type RemovedCopies, type SyncRunRow,
 } from '#src/server/repositories/github-sync.ts';
 import { insertIssue, updateIssueRow, updateIssueStatus } from '#src/server/repositories/issues.ts';
@@ -317,7 +317,11 @@ class ProjectSync {
     const notes = workNotesOf(pr.body);
     for (const [projectId, issueIds] of byProject) {
       const githubId = projectId === this.project.id ? pr.id : `${pr.id}@${projectId}`;
-      if ((await selectEntryByGithubId(this.trx, githubId)) !== undefined) {
+      const copied = await selectEntryByGithubId(this.trx, githubId);
+      if (copied !== undefined) {
+        if (copied.kind === null && !copied.linksIssues) {
+          await setEntryKind(this.trx, copied.id, kindOfTitle(pr.title));
+        }
         continue;
       }
       const logins = pr.author === null ? await selectIssueAssigneeLogins(this.trx, issueIds) : [pr.author];

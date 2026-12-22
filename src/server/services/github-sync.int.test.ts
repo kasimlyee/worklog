@@ -298,6 +298,9 @@ describe('github sync', () => {
 
     expect(await issueRow(bug.id)).toMatchObject({ kind: 'bug' });
     expect(await issueRow(odd.id)).toMatchObject({ kind: null });
+
+    await testDb().updateTable('entries').set({ kind: null }).where('githubId', '=', chore.id).execute();
+    await syncProject(deps(fakeWork([bug, odd], [feature, chore])), project);
     const kinds = await testDb().selectFrom('entries').select(['githubId', 'kind']).where('githubId', 'in', [feature.id, chore.id]).orderBy('githubId').execute();
     expect(kinds).toEqual([{ githubId: feature.id, kind: 'feature' }, { githubId: chore.id, kind: 'task' }].sort((a, b) => a.githubId.localeCompare(b.githubId)));
   });
