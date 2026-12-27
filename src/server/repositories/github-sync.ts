@@ -3,6 +3,7 @@ import { sql } from 'kysely';
 import type { Db } from '#src/server/db/client.ts';
 import type { GithubWaitingItem, IssueStatus, PlanItemStatus, WorkKind } from '#src/server/db/types.ts';
 import type { IsoDate } from '#src/server/domain/calendar.ts';
+import type { RepoName } from '#src/server/domain/github-work.ts';
 
 /** BR-51: projects that follow a GitHub Project. */
 export type LinkedProject = {
@@ -70,7 +71,9 @@ export async function selectIssueForGithub(db: Db, githubId: string, url: string
   return await db
     .selectFrom('issues')
     .select(['id', 'projectId', 'githubId', 'status'])
-    .where((eb) => eb.or([eb('githubId', '=', githubId), eb.and([eb('githubId', 'is', null), eb('externalUrl', '=', url)])]))
+    .where((eb) =>
+      eb.or([eb('githubId', '=', githubId), eb.and([eb('githubId', 'is', null), eb(eb.fn('lower', ['externalUrl']), '=', url.toLowerCase())])]),
+    )
     .orderBy(sql`github_id IS NULL`)
     .orderBy('createdAt')
     .executeTakeFirst();
@@ -80,7 +83,7 @@ export async function setIssueGithubId(db: Db, issueId: string, githubId: string
   await db.updateTable('issues').set({ githubId }).where('id', '=', issueId).execute();
 }
 
-/** Issues of a project by their external link, for matching a pull request's named issues. */
+/** Issues of a project by their external link (case ignored, as GitHub does), for matching a pull request's named issues. */
 export async function selectIssuesByUrl(db: Db, urls: readonly string[]): Promise<readonly { id: string; projectId: string; url: string }[]> {
   if (urls.length === 0) {
     return [];
@@ -88,7 +91,7 @@ export async function selectIssuesByUrl(db: Db, urls: readonly string[]): Promis
   const rows = await db
     .selectFrom('issues')
     .select(['id', 'projectId', 'externalUrl'])
-    .where('externalUrl', 'in', urls)
+    .where((eb) => eb(eb.fn('lower', ['externalUrl']), 'in', urls.map((url) => url.toLowerCase())))
     .orderBy(sql`github_id IS NULL`)
     .execute();
   return rows.flatMap((row) => (row.externalUrl === null ? [] : [{ id: row.id, projectId: row.projectId, url: row.externalUrl }]));
@@ -309,4 +312,72 @@ export async function selectPullRequestIdsByNumbers(
     .where('number', 'in', numbers)
     .execute();
   return rows.map((row) => row.id);
+}
+
+const issueLink = String.raw`^https://github\.com/[^/]+/[^/]+/issues/[0-9]+$`;
+
+/** BR-61: the repositories of one organisation that notd's pull requests, issue links and releases name. */
+export async function selectStoredRepositories(db: Db, owner: string): Promise<readonly RepoName[]> {
+  const result = await sql<RepoName>`
+    SELECT owner, repo FROM pull_requests WHERE lower(owner) = ${owner.toLowerCase()}
+    UNION
+    SELECT split_part(external_url, '/', 4), split_part(external_url, '/', 5) FROM issues
+      WHERE external_url ~* ${issueLink} AND lower(split_part(external_url, '/', 4)) = ${owner.toLowerCase()}
+    UNION
+    SELECT split_part(repository, '/', 1), split_part(repository, '/', 2) FROM releases
+      WHERE repository IS NOT NULL AND lower(split_part(repository, '/', 1)) = ${owner.toLowerCase()}`.execute(db);
+  return result.rows;
+}
+
+export type RenamedRows = { readonly pullRequests: number; readonly issues: number; readonly releases: number };
+
+const isRepo = (name: RepoName) => sql<boolean>`lower(owner) = ${name.owner.toLowerCase()} AND lower(repo) = ${name.repo.toLowerCase()}`;
+
+/**
+ * BR-61: notd's rows under a repository's old name take its current one. A pull request that
+ * is already here under the new name keeps that row: the old row's links move to it.
+ */
+export async function renameRepository(db: Db, { from, to }: { readonly from: RepoName; readonly to: RepoName }): Promise<RenamedRows> {
+  const twins = await db
+    .selectFrom('pullRequests as o')
+    .innerJoin('pullRequests as n', (join) =>
+      join.onRef('n.projectId', '=', 'o.projectId').onRef('n.number', '=', 'o.number').on(sql<boolean>`lower(n.owner) = ${to.owner.toLowerCase()} AND lower(n.repo) = ${to.repo.toLowerCase()}`),
+    )
+    .select(['o.id as oldId', 'n.id as newId'])
+    .where(sql<boolean>`lower(o.owner) = ${from.owner.toLowerCase()} AND lower(o.repo) = ${from.repo.toLowerCase()}`)
+    .execute();
+  for (const { oldId, newId } of twins) {
+    await db.deleteFrom('entryPullRequests').where('pullRequestId', '=', oldId)
+      .where('entryId', 'in', db.selectFrom('entryPullRequests').select('entryId').where('pullRequestId', '=', newId))
+      .execute();
+    await db.updateTable('entryPullRequests').set({ pullRequestId: newId }).where('pullRequestId', '=', oldId).execute();
+    await db.deleteFrom('releasePullRequests').where('pullRequestId', '=', oldId)
+      .where('releaseId', 'in', db.selectFrom('releasePullRequests').select('releaseId').where('pullRequestId', '=', newId))
+      .execute();
+    await db.updateTable('releasePullRequests').set({ pullRequestId: newId }).where('pullRequestId', '=', oldId).execute();
+    await db.updateTable('entries').set({ pullRequestId: newId }).where('pullRequestId', '=', oldId).execute();
+    await db.updateTable('notes').set({ pullRequestId: newId }).where('pullRequestId', '=', oldId).execute();
+    await db.updateTable('issues').set({ resolvedByPrId: newId }).where('resolvedByPrId', '=', oldId).execute();
+    await db.deleteFrom('pullRequests').where('id', '=', oldId).execute();
+  }
+  const pullRequests = await db.updateTable('pullRequests').set({ owner: to.owner, repo: to.repo }).where(isRepo(from)).executeTakeFirst();
+  const issues = await db
+    .updateTable('issues')
+    .set({
+      externalUrl: sql<string>`${`https://github.com/${to.owner}/${to.repo}/issues/`} || split_part(external_url, '/', 7)`,
+      updatedAt: new Date(),
+    })
+    .where(sql<boolean>`external_url ~* ${issueLink}`)
+    .where(sql<boolean>`lower(split_part(external_url, '/', 4)) = ${from.owner.toLowerCase()} AND lower(split_part(external_url, '/', 5)) = ${from.repo.toLowerCase()}`)
+    .executeTakeFirst();
+  const releases = await db
+    .updateTable('releases')
+    .set({ repository: `${to.owner}/${to.repo}` })
+    .where(sql<boolean>`lower(repository) = ${`${from.owner}/${from.repo}`.toLowerCase()}`)
+    .executeTakeFirst();
+  return {
+    pullRequests: twins.length + Number(pullRequests.numUpdatedRows),
+    issues: Number(issues.numUpdatedRows),
+    releases: Number(releases.numUpdatedRows),
+  };
 }

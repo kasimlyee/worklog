@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { err, ok } from '#src/lib/result.ts';
 import { isoDate, type IsoDate } from '#src/server/domain/calendar.ts';
-import type { GitHubIssue, GitHubPullRequest, GitHubRelease, ProjectFields } from '#src/server/domain/github-work.ts';
+import type { GitHubIssue, GitHubPullRequest, GitHubRelease, ProjectFields, RepoName } from '#src/server/domain/github-work.ts';
 import type { WorkClient } from '#src/server/github/work.ts';
-import { aPerson, aPlanItem, aProject, anIssue } from '#tests/fixtures/builders.ts';
+import { aPerson, aPlanItem, aProject, aPullRequest, aRelease, anEntry, anIssue } from '#tests/fixtures/builders.ts';
 import { prDeps } from '#tests/fixtures/github.ts';
 import { testDb } from '#tests/setup/test-db.ts';
 import { createEntry, deleteEntry } from './entries.ts';
@@ -55,8 +55,19 @@ function aMergedPr(overrides: Partial<GitHubPullRequest> = {}): GitHubPullReques
   };
 }
 
-function fakeWork(issues: readonly GitHubIssue[], pulls: readonly GitHubPullRequest[] = [], releases: readonly GitHubRelease[] = []): WorkClient {
+/** `renamed`: repositories GitHub answers with another name (lower-case keys); `lookups` records each name asked. */
+function fakeWork(
+  issues: readonly GitHubIssue[],
+  pulls: readonly GitHubPullRequest[] = [],
+  releases: readonly GitHubRelease[] = [],
+  renamed: Readonly<Record<string, RepoName>> = {},
+  lookups: string[] = [],
+): WorkClient {
   return {
+    fetchRepository: (owner: string, repo: string) => {
+      lookups.push(`${owner}/${repo}`);
+      return Promise.resolve(ok(renamed[`${owner}/${repo}`.toLowerCase()] ?? { owner, repo }));
+    },
     fetchReleases: (_owner: string, _repo: string, from: IsoDate) =>
       Promise.resolve(ok(releases.filter((release) => release.publishedAt.slice(0, 10) >= from))),
     fetchProject: () => Promise.resolve(ok({ title: 'App', repositories: [{ owner: 'acme', repo: 'app' }], issues })),
@@ -358,5 +369,38 @@ describe('github sync', () => {
     const id = rows[0]?.id ?? '';
     expect(await updateRelease(testDb(), project.id, id, { version: 'x', status: 'planned' })).toMatchObject({ ok: false, error: { code: 'conflict', message: fromGithubMessage } });
     expect(await deleteRelease(testDb(), project.id, id)).toMatchObject({ ok: false, error: { code: 'conflict' } });
+  });
+
+  it('BR-61: rows under a renamed repository take its new name, so its issues and pull requests still match', async () => {
+    const project = await linkedProject();
+    const issue = anIssueOnGithub({ number: 7, url: 'https://github.com/acme/app/issues/7' });
+    const handWritten = await anIssue(testDb(), project.id, { externalUrl: 'https://github.com/Acme/old-app/issues/7' });
+    await aPullRequest(testDb(), project.id, { repo: 'old-app', number: 50 });
+    const twinOld = await aPullRequest(testDb(), project.id, { repo: 'old-app', number: 51 });
+    const twinNew = await aPullRequest(testDb(), project.id, { repo: 'app', number: 51 });
+    const oneLink = await anEntry(testDb(), project.id, { pullRequestId: twinOld.id });
+    const bothLinks = await anEntry(testDb(), project.id, { pullRequestIds: [twinOld.id, twinNew.id] });
+    await aRelease(testDb(), project.id, { githubId: 'RE_OLD', repository: 'acme/old-app' });
+    const fixing = aMergedPr({ body: 'Fixes acme/old-app#7' });
+    const renamed = { 'acme/old-app': { owner: 'acme', repo: 'app' } };
+
+    const first = await syncProject(deps(fakeWork([issue], [fixing], [], renamed)), project);
+
+    expect(first.ok && first.value.counts.repositoriesRenamed).toBe(1);
+    expect(await testDb().selectFrom('issues').select(['githubId', 'externalUrl', 'status']).where('id', '=', handWritten.id).executeTakeFirst())
+      .toEqual({ githubId: issue.id, externalUrl: 'https://github.com/acme/app/issues/7', status: 'resolved' });
+    const rows = await testDb().selectFrom('pullRequests').select(['id', 'repo', 'number']).where('projectId', '=', project.id).orderBy('number').execute();
+    const renamedRows = rows.filter((row) => row.number === 50 || row.number === 51);
+    expect(renamedRows.map((row) => [row.repo, row.number])).toEqual([['app', 50], ['app', 51]]);
+    expect(renamedRows[1]?.id).toBe(twinNew.id);
+    const links = await testDb().selectFrom('entryPullRequests').select(['entryId', 'pullRequestId']).where('entryId', 'in', [oneLink.id, bothLinks.id]).execute();
+    expect(links).toHaveLength(2);
+    expect(links.every((link) => link.pullRequestId === twinNew.id)).toBe(true);
+    expect(await testDb().selectFrom('releases').select('repository').where('projectId', '=', project.id).execute()).toEqual([{ repository: 'acme/app' }]);
+
+    const lookups: string[] = [];
+    const second = await syncProject(deps(fakeWork([issue], [], [], renamed, lookups)), project);
+    expect(second.ok && second.value.counts.repositoriesRenamed).toBe(0);
+    expect(lookups).toEqual([]);
   });
 });

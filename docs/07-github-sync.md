@@ -27,6 +27,7 @@ Field names are matched without regard to case. Other fields are ignored.
 
 For a project linked to a GitHub Project (settings → GitHub), in one transaction:
 
+0. **Renamed repositories.** Repositories that notd's rows or the pull requests name but the GitHub Project does not are looked up on GitHub, which follows renames. Rows under an old name take the current one (BR-61), so issues and pull requests keep matching.
 1. **Issues.** Each issue on the GitHub Project is matched by GitHub id, or by an issue here whose link is the GitHub issue (it is taken over), and its title, description (first paragraph), area, priority, assignees and dates are brought in line. A new open issue without an assignee or a date waits (BR-54). A closed issue is copied only if it closed on or after the project's first day.
 2. **Plans.** An issue with a Week or Target date has one plan item, moved (with history) when its dates change. Its status follows the Status field until a log finishes it.
 3. **Pull requests.** Each pull request merged on or after the first day in the GitHub Project's linked repositories becomes one log entry (BR-55). It fixes the issues it names, which resolves them and finishes their plan items, exactly like a log written here. Issues it names that live in another project get an entry there too.

@@ -2,7 +2,7 @@ import 'server-only';
 import * as z from 'zod';
 import { err, ok, type Result } from '#src/lib/result.ts';
 import { parseIsoDate, type IsoDate } from '#src/server/domain/calendar.ts';
-import type { GitHubIssue, GitHubPullRequest, GitHubRelease, ProjectFields } from '#src/server/domain/github-work.ts';
+import type { GitHubIssue, GitHubPullRequest, GitHubRelease, ProjectFields, RepoName } from '#src/server/domain/github-work.ts';
 import type { GitHubErrorCode } from './client.ts';
 
 /*
@@ -26,6 +26,8 @@ export type WorkClient = {
   ) => Promise<Result<readonly GitHubPullRequest[], GitHubErrorCode>>;
   /** BR-59: releases published on or after `since`, newest first. */
   readonly fetchReleases: (owner: string, repo: string, since: IsoDate) => Promise<Result<readonly GitHubRelease[], GitHubErrorCode>>;
+  /** BR-61: a repository's current name (GitHub follows renames), or null when it is gone. */
+  readonly fetchRepository: (owner: string, repo: string) => Promise<Result<RepoName | null, GitHubErrorCode>>;
 };
 
 type ClientOptions = {
@@ -111,6 +113,8 @@ const releasesPage = z.object({
     .nullable(),
 });
 
+const repositoryPage = z.object({ repository: z.object({ name: z.string(), owner: login }).nullable() });
+
 const graphQlAnswer = z.object({
   data: z.unknown().optional(),
   errors: z.array(z.object({ type: z.string().optional(), message: z.string() })).optional(),
@@ -167,6 +171,10 @@ const releasesQuery = `query($owner: String!, $repo: String!, $after: String) {
       nodes { id tagName description publishedAt isDraft url }
     }
   }
+}`;
+
+const repositoryQuery = `query($owner: String!, $repo: String!) {
+  repository(owner: $owner, name: $repo) { name owner { login } }
 }`;
 
 /** The field values notd reads, by the field names in docs/07. */
@@ -348,6 +356,19 @@ export function createWorkClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 
         after = page.pageInfo.hasNextPage && !older ? page.pageInfo.endCursor : null;
       } while (after !== null);
       return ok(releases);
+    },
+
+    fetchRepository: async (owner, repo) => {
+      const answer = await graphql(repositoryQuery, { owner, repo });
+      if (!answer.ok) {
+        return answer.error === 'not_found_or_no_access' ? ok(null) : answer;
+      }
+      const parsed = repositoryPage.safeParse(answer.value);
+      if (!parsed.success) {
+        return err('invalid_response');
+      }
+      const found = parsed.data.repository;
+      return ok(found === null ? null : { owner: found.owner.login, repo: found.name });
     },
   };
 }

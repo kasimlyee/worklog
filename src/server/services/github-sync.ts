@@ -6,9 +6,9 @@ import { isUniqueViolation } from '#src/server/db/errors.ts';
 import type { GithubWaitingItem, IssueStatus } from '#src/server/db/types.ts';
 import type { IsoDate } from '#src/server/domain/calendar.ts';
 import {
-  closingRefs, dayOf, deadlineOf, isPromotion, issueKey, issueRefFromUrl, missingFor, planStatusOf, priorityOf,
-  kindOfIssueType, kindOfTitle, pullRequestNotes, pullRequestNumbersIn, releaseVersion, scheduleOf, summaryOf,
-  type WorkNotes,
+  closingRefs, currentRef, dayOf, deadlineOf, isPromotion, issueKey, issueRefFromUrl, missingFor, planStatusOf, priorityOf,
+  kindOfIssueType, kindOfTitle, pullRequestNotes, pullRequestNumbersIn, releaseVersion, repoKey, scheduleOf, summaryOf,
+  type RepoName, type RepoRename, type WorkNotes,
   type GitHubIssue, type GitHubPullRequest, type GitHubRelease,
 } from '#src/server/domain/github-work.ts';
 import type { GitHubErrorCode } from '#src/server/github/client.ts';
@@ -17,7 +17,8 @@ import { insertEntry, type IssueLink } from '#src/server/repositories/entries.ts
 import {
   countHandWrittenRows, deleteProjectWork, fillEntryNotes, finishSyncRun, hasHandWrittenPlanItem, insertPersonForLogin, insertSyncRun, selectEntryByGithubId, selectIssueArea, selectIssueAssigneeIds,
   selectIssueAssigneeLogins, selectIssueDates, selectIssueForGithub, selectIssuesByUrl, selectLinkedProjects, selectPeopleLogins,
-  selectLatestSyncRun, selectPlanItemAssigneeIds, selectPlanItemByGithubId, selectPullRequestIdsByNumbers, selectReleaseByGithubId, setEntryGithubId, setEntryKind, setIssueGithubId, setPlanItemGithub, setReleaseGithub,
+  selectLatestSyncRun, selectPlanItemAssigneeIds, selectPlanItemByGithubId, selectPullRequestIdsByNumbers, selectReleaseByGithubId, selectStoredRepositories, setEntryGithubId, setEntryKind, setIssueGithubId, setPlanItemGithub, setReleaseGithub,
+  renameRepository,
   updateProjectGithub, type LinkedProject, type RemovedCopies, type SyncRunRow,
 } from '#src/server/repositories/github-sync.ts';
 import { insertIssue, updateIssueRow, updateIssueStatus } from '#src/server/repositories/issues.ts';
@@ -54,6 +55,8 @@ export type SyncCounts = {
   readonly releasesAdded: number;
   /** BR-60: copied entries given notes they did not have. */
   readonly notesAdded: number;
+  /** BR-61: repositories renamed on GitHub whose rows here took the new name. */
+  readonly repositoriesRenamed: number;
   readonly waiting: number;
 };
 
@@ -85,7 +88,8 @@ class DryRun extends Error {
 /** Run inside one transaction: everything a sync writes for one project. */
 class ProjectSync {
   readonly counts: MutableCounts = {
-    issuesAdded: 0, issuesUpdated: 0, planItemsAdded: 0, planItemsMoved: 0, entriesAdded: 0, issuesClosed: 0, releasesAdded: 0, notesAdded: 0, waiting: 0,
+    issuesAdded: 0, issuesUpdated: 0, planItemsAdded: 0, planItemsMoved: 0, entriesAdded: 0, issuesClosed: 0, releasesAdded: 0, notesAdded: 0,
+    repositoriesRenamed: 0, waiting: 0,
   };
   readonly waiting: GithubWaitingItem[] = [];
   private readonly people = new Map<string, string>();
@@ -95,12 +99,24 @@ class ProjectSync {
   private readonly project: LinkedProject;
   private readonly timeZone: string;
   private readonly now: Date;
+  private readonly renames: ReadonlyMap<string, RepoRename>;
 
-  constructor(trx: Db, project: LinkedProject, timeZone: string, now: Date) {
+  constructor(trx: Db, project: LinkedProject, timeZone: string, now: Date, renames: ReadonlyMap<string, RepoRename>) {
     this.trx = trx;
     this.project = project;
     this.timeZone = timeZone;
     this.now = now;
+    this.renames = renames;
+  }
+
+  /** BR-61: rows that name a renamed repository take its current name, before anything is matched. */
+  async renameRepositories(): Promise<void> {
+    for (const rename of this.renames.values()) {
+      const rows = await renameRepository(this.trx, rename);
+      if (rows.pullRequests + rows.issues + rows.releases > 0) {
+        this.counts.repositoriesRenamed += 1;
+      }
+    }
   }
 
   async loadPeople(): Promise<void> {
@@ -294,12 +310,13 @@ class ProjectSync {
    */
   async pullRequest(pr: GitHubPullRequest): Promise<void> {
     const named = new Map<string, string>();
-    for (const ref of closingRefs(pr.body, pr.owner, pr.repo)) {
+    for (const ref of closingRefs(pr.body, pr.owner, pr.repo).map((found) => currentRef(found, this.renames))) {
       named.set(issueKey(ref), issueUrl(ref.owner, ref.repo, ref.number));
     }
     for (const url of pr.linkedIssueUrls) {
-      const ref = issueRefFromUrl(url);
-      if (ref !== null) {
+      const found = issueRefFromUrl(url);
+      if (found !== null) {
+        const ref = currentRef(found, this.renames);
         named.set(issueKey(ref), issueUrl(ref.owner, ref.repo, ref.number));
       }
     }
@@ -417,7 +434,49 @@ class ProjectSync {
 
 export type SyncError = { readonly code: 'github'; readonly message: string };
 
-type Work = { readonly issues: readonly GitHubIssue[]; readonly pulls: readonly GitHubPullRequest[]; readonly releases: readonly GitHubRelease[] };
+type Work = {
+  readonly issues: readonly GitHubIssue[];
+  readonly pulls: readonly GitHubPullRequest[];
+  readonly releases: readonly GitHubRelease[];
+  readonly renames: ReadonlyMap<string, RepoRename>;
+};
+
+/**
+ * BR-61: the repositories notd's rows or the pull requests name that are not on the GitHub
+ * Project, looked up on GitHub (which follows renames); those with a new name are renames.
+ */
+async function findRenames(
+  deps: SyncDeps,
+  project: LinkedProject,
+  current: readonly RepoName[],
+  pulls: readonly GitHubPullRequest[],
+): Promise<Result<ReadonlyMap<string, RepoRename>, GitHubErrorCode>> {
+  const known = new Set(current.map(repoKey));
+  const owner = project.githubOwner.toLowerCase();
+  const candidates = new Map<string, RepoName>();
+  const consider = (name: RepoName): void => {
+    if (name.owner.toLowerCase() === owner && !known.has(repoKey(name))) {
+      candidates.set(repoKey(name), { owner: name.owner, repo: name.repo });
+    }
+  };
+  for (const stored of await selectStoredRepositories(deps.db, project.githubOwner)) {
+    consider(stored);
+  }
+  for (const pr of pulls) {
+    closingRefs(pr.body, pr.owner, pr.repo).forEach(consider);
+  }
+  const renames = new Map<string, RepoRename>();
+  for (const [key, from] of candidates) {
+    const found = await deps.work.fetchRepository(from.owner, from.repo);
+    if (!found.ok) {
+      return found;
+    }
+    if (found.value !== null && repoKey(found.value) !== key) {
+      renames.set(key, { from, to: found.value });
+    }
+  }
+  return ok(renames);
+}
 
 async function fetchWork(deps: SyncDeps, project: LinkedProject): Promise<({ ok: true } & Work) | { ok: false; code: GitHubErrorCode }> {
   const snapshot = await deps.work.fetchProject(project.githubOwner, project.githubProjectNumber);
@@ -440,7 +499,11 @@ async function fetchWork(deps: SyncDeps, project: LinkedProject): Promise<({ ok:
   }
   pulls.sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
   releases.sort((a, b) => a.publishedAt.localeCompare(b.publishedAt));
-  return { ok: true, issues: snapshot.value.issues, pulls, releases };
+  const renames = await findRenames(deps, project, snapshot.value.repositories, pulls);
+  if (!renames.ok) {
+    return { ok: false, code: renames.error };
+  }
+  return { ok: true, issues: snapshot.value.issues, pulls, releases, renames: renames.value };
 }
 
 /** BR-51…BR-56: brings one project in line with its GitHub Project. `dryRun` counts and writes nothing. */
@@ -466,14 +529,15 @@ export async function syncProject(
   for (const pr of work.pulls) {
     for (const ref of closingRefs(pr.body, pr.owner, pr.repo)) {
       if (pr.author !== null) {
-        finishedBy.set(issueKey(ref), pr.author);
+        finishedBy.set(issueKey(currentRef(ref, work.renames)), pr.author);
       }
     }
   }
 
   try {
     const summary = await deps.db.transaction().execute(async (trx) => {
-      const sync = new ProjectSync(trx, project, deps.timeZone, deps.now());
+      const sync = new ProjectSync(trx, project, deps.timeZone, deps.now(), work.renames);
+      await sync.renameRepositories();
       await sync.loadPeople();
       for (const issue of work.issues) {
         await sync.issue(issue, finishedBy.get(issueKey(issue)));

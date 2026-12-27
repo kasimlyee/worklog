@@ -98,6 +98,22 @@ export function issueKey(ref: IssueRef): string {
   return `${ref.owner}/${ref.repo}#${String(ref.number)}`.toLowerCase();
 }
 
+export type RepoName = { readonly owner: string; readonly repo: string };
+
+/** BR-61: a repository renamed on GitHub: the name notd still has, and its current one. */
+export type RepoRename = { readonly from: RepoName; readonly to: RepoName };
+
+/** A repository by its name; GitHub names ignore case. */
+export function repoKey(name: RepoName): string {
+  return `${name.owner}/${name.repo}`.toLowerCase();
+}
+
+/** BR-61: the reference under its repository's current name. */
+export function currentRef(ref: IssueRef, renames: ReadonlyMap<string, RepoRename>): IssueRef {
+  const to = renames.get(repoKey(ref))?.to;
+  return to === undefined ? ref : { owner: to.owner, repo: to.repo, number: ref.number };
+}
+
 /** `https://github.com/{owner}/{repo}/issues/{number}` → its parts, or null. */
 export function issueRefFromUrl(url: string): IssueRef | null {
   const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)$/.exec(url);
