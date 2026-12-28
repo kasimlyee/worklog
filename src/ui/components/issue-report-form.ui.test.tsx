@@ -56,7 +56,7 @@ describe('report an issue form (BR-63)', () => {
     expect([...(sent[0]?.keys() ?? [])].some((name) => name.endsWith('File'))).toBe(false);
   });
 
-  it('BR-64: ticks other repositories for linked parts, each with its own assignee for the owner', async () => {
+  it('BR-64: ticks other repositories for linked parts, each with its own assignee shown once ticked (owner only)', async () => {
     const two = [...repositories, { value: 'acme/api', label: 'acme/api' }];
     const sent: FormData[] = [];
     const report: FormAction = (_state, formData) => {
@@ -67,7 +67,8 @@ describe('report an issue form (BR-63)', () => {
 
     await userEvent.selectOptions(screen.getByLabelText('Repository'), 'acme/app');
     await userEvent.type(screen.getByLabelText('Title'), 'Book a broker');
-    await userEvent.click(screen.getByRole('checkbox', { name: 'acme/api' }));
+    expect(screen.queryByLabelText('Assignee in acme/api')).toBeNull();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'api' }));
     await userEvent.selectOptions(screen.getByLabelText('Assignee in acme/api'), 'sam-dev');
     await userEvent.click(screen.getByRole('button', { name: 'Report on GitHub' }));
 
@@ -79,7 +80,7 @@ describe('report an issue form (BR-63)', () => {
     unmount();
 
     render(<IssueReportForm repositories={two} limits={limits} owner={null} prepare={vi.fn<PrepareUpload>()} report={report} />);
-    expect(screen.getByRole('checkbox', { name: 'acme/api' })).toBeDefined();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'api' }));
     expect(screen.queryByLabelText('Assignee in acme/api')).toBeNull();
   });
 

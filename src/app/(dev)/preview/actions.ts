@@ -1,6 +1,6 @@
 'use server';
 
-import type { FormState } from '#src/ui/view-models/forms.ts';
+import type { FormState, UploadTicket } from '#src/ui/view-models/forms.ts';
 import { isPreviewEnabled } from './enabled.ts';
 
 /* Stand-in actions for the preview screens. Inert in production, where previews 404. */
@@ -31,4 +31,9 @@ export async function previewFormAction(_previous: FormState, formData: FormData
 export async function previewPlainAction(): Promise<void> {
   guard();
   await Promise.resolve();
+}
+
+export async function previewPrepareUpload(): Promise<UploadTicket> {
+  guard();
+  return await Promise.resolve({ ok: false, message: 'Uploads are off in previews.' });
 }

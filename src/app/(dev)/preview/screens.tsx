@@ -1,6 +1,7 @@
 import * as f from '#src/ui/fixtures/fixtures.ts';
 import { DashboardScreen } from '#src/ui/components/dashboard-screen.tsx';
 import { QuickLog } from '#src/ui/components/entry-form.tsx';
+import { IssueReportForm } from '#src/ui/components/issue-report-form.tsx';
 import { IssueScreen, IssuesScreen } from '#src/ui/components/issue-screens.tsx';
 import { EntryEditScreen, LogScreen } from '#src/ui/components/log-screen.tsx';
 import { NoteEditScreen, NoteScreen, NotesScreen } from '#src/ui/components/note-screens.tsx';
@@ -9,9 +10,10 @@ import { PlansScreen } from '#src/ui/components/plans-screen.tsx';
 import { ProjectsScreen } from '#src/ui/components/projects-screen.tsx';
 import { NewReleaseScreen, ReleaseScreen, ReleasesScreen } from '#src/ui/components/release-screens.tsx';
 import { ReportsScreen } from '#src/ui/components/reports-screen.tsx';
+import { PageHeader } from '#src/ui/components/page-header.tsx';
 import { PeopleScreen, PullRequestsScreen, SettingsScreen } from '#src/ui/components/settings-screens.tsx';
 import { SignInScreen } from '#src/ui/components/sign-in-screen.tsx';
-import { previewFormAction as form, previewPlainAction as plain } from './actions.ts';
+import { previewFormAction as form, previewPlainAction as plain, previewPrepareUpload } from './actions.ts';
 
 /** `bare`: no app shell. `global`: not inside a project, so no project navigation. */
 type Preview = { readonly element: React.JSX.Element; readonly bare?: boolean; readonly global?: boolean };
@@ -41,6 +43,23 @@ export const screens: Readonly<Record<string, Preview>> = {
   'log-empty': { element: <LogScreen projectId={id} vm={f.emptyLog} pickers={f.emptyPickers} /> },
   'entry-edit': { element: <EntryEditScreen projectId={id} entryId="e1" values={f.entryValues} pickers={f.pickers} update={form} remove={plain} /> },
   issues: { element: <IssuesScreen projectId={id} open={f.issues.slice(0, 2)} resolved={f.issues.slice(2)} /> },
+  'issue-report': {
+    element: (
+      <>
+      <PageHeader title="Report an issue" />
+      <IssueReportForm
+        repositories={['acme/Admin', 'acme/media', 'acme/brokers', 'acme/app', 'acme/server', 'acme/roofs_android_client'].map((name) => ({ value: name, label: name }))}
+        limits={{
+          image: { accept: ['image/png'], maxBytes: 10_000_000, label: '10 MB', formats: 'PNG' },
+          video: { accept: ['video/mp4'], maxBytes: 100_000_000, label: '100 MB', formats: 'MP4' },
+        }}
+        owner={{ assignees: [{ value: 'sam-dev', label: 'Sam (sam-dev)' }] }}
+        prepare={previewPrepareUpload}
+        report={form}
+      />
+      </>
+    ),
+  },
   'issues-waiting': {
     element: (
       <IssuesScreen

@@ -182,10 +182,10 @@ function AlsoOpenIn({ repositories, assignees }: { readonly repositories: readon
   const echoed = field.echoed;
   const ticked = new Set(echoed === undefined ? [] : typeof echoed === 'string' ? [echoed] : echoed);
   return (
-    <fieldset id={field.id} className="grid content-start gap-1.5 col-span-full" aria-invalid={field.error === undefined ? undefined : true} aria-describedby={field.error === undefined ? undefined : field.errorId}>
+    <fieldset id={field.id} className="col-span-full grid content-start gap-1.5" aria-invalid={field.error === undefined ? undefined : true} aria-describedby={field.error === undefined ? undefined : field.errorId}>
       <legend>Also open in (optional)</legend>
-      <p className="text-xs text-muted">For work that needs more than one repository: each one gets its own linked issue{assignees === null ? '' : ', with its own assignee'}. The one chosen above is skipped.</p>
-      <div className="grid gap-1" key={field.key}>
+      <p className="text-xs text-muted">Tick each other repository the work needs; each gets its own linked issue{assignees === null ? '' : ' and assignee'}.</p>
+      <div className="grid gap-x-6 gap-y-1 rounded-sm border border-line px-3 py-2 md:grid-cols-2" key={field.key}>
         {repositories.map((repository) => (
           <AlsoOpenInRow key={repository.value} repository={repository} assignees={assignees} ticked={ticked.has(repository.value)} />
         ))}
@@ -201,15 +201,30 @@ function AlsoOpenIn({ repositories, assignees }: { readonly repositories: readon
 
 function AlsoOpenInRow({ repository, assignees, ticked }: { readonly repository: Option; readonly assignees: readonly Option[] | null; readonly ticked: boolean }): React.JSX.Element {
   const assignee = useFormField(`alsoAssignee:${repository.value}`);
-  const chosen = typeof assignee.echoed === 'string' ? assignee.echoed : '';
+  const [checked, setChecked] = useState(ticked);
+  const name = repository.label.split('/').pop() ?? repository.label;
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-      <label className="inline-flex min-h-8 min-w-48 items-center gap-2 text-base font-normal">
-        <input type="checkbox" name="alsoIn" value={repository.value} defaultChecked={ticked} />
-        <span>{repository.label}</span>
+    <div className="flex min-h-10 items-center justify-between gap-3">
+      <label className="inline-flex min-w-0 items-center gap-2 text-base font-normal" title={repository.label}>
+        <input
+          type="checkbox"
+          name="alsoIn"
+          value={repository.value}
+          checked={checked}
+          onChange={(event) => {
+            setChecked(event.currentTarget.checked);
+          }}
+        />
+        <span className="truncate">{name}</span>
       </label>
-      {assignees === null ? null : (
-        <select key={assignee.key} name={`alsoAssignee:${repository.value}`} aria-label={`Assignee in ${repository.label}`} defaultValue={chosen}>
+      {assignees === null || !checked ? null : (
+        <select
+          key={assignee.key}
+          name={`alsoAssignee:${repository.value}`}
+          aria-label={`Assignee in ${repository.label}`}
+          defaultValue={typeof assignee.echoed === 'string' ? assignee.echoed : ''}
+          className="min-h-8 w-44 shrink-0 py-1 text-sm"
+        >
           <option value="">No one yet</option>
           {assignees.map((option) => (
             <option key={option.value} value={option.value}>
