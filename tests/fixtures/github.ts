@@ -31,6 +31,7 @@ export function fakeGitHub(
       const user = users.find((known) => known.login.toLowerCase() === login.toLowerCase());
       return Promise.resolve(user === undefined ? err('not_found_or_no_access' as const) : ok(account(user, user.name ?? null)));
     },
+    addAssignees: () => Promise.resolve(err('forbidden' as const)),
     listOrgMembers: () =>
       Promise.resolve(orgMembers === 'forbidden' ? err('forbidden' as const) : ok(orgMembers.map((member) => account(member, null)))),
   };
