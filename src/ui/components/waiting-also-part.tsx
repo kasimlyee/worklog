@@ -23,7 +23,7 @@ function AlsoPart({ repositories, assignees }: Props): React.JSX.Element {
   const error = repository.error ?? assignee.error;
   return (
     <div className="grid content-start gap-1">
-      <label htmlFor={repository.id} className="text-xs text-muted xl:sr-only">
+      <label htmlFor={repository.id} className="text-xs text-muted md:sr-only">
         Also open in
       </label>
       <select

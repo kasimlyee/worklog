@@ -222,7 +222,7 @@ function FieldShell({
 }): React.JSX.Element {
   return (
     <div className={fieldBox} data-wide={wide === true ? 'true' : undefined}>
-      <label htmlFor={id} className={hideLabel === true ? 'visually-hidden' : hideLabel === 'wide' ? 'text-xs text-muted xl:sr-only' : undefined}>
+      <label htmlFor={id} className={hideLabel === true ? 'visually-hidden' : hideLabel === 'wide' ? 'text-xs text-muted md:sr-only' : undefined}>
         {label}
       </label>
       {hint === undefined ? null : (

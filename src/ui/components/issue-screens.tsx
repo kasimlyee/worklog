@@ -26,8 +26,9 @@ const priorityOptions = [
 ] as const;
 
 /** BR-54: Issue | Assignee | Target date | Priority | Save. */
-// Wide screens: one line per issue. Medium: the issue, then its fields three to a line.
-const waitingColumns = 'md:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_9.5rem_10rem_9rem_6.5rem_10rem_4.5rem]';
+// Wide screens: one line per issue. Medium: the title, then all its fields on one line. Phones: stacked.
+const waitingColumns =
+  'md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_8.75rem_minmax(0,0.8fr)_minmax(0,1.2fr)_auto] xl:grid-cols-[minmax(0,1fr)_9.5rem_10rem_9rem_6.5rem_10rem_4.5rem]';
 
 /** BR-37: filter by priority and sort by priority or deadline — a GET form, no JavaScript. */
 function IssueControls({ projectId, controls }: { readonly projectId: string; readonly controls: IssueListControls }): React.JSX.Element {
@@ -101,11 +102,11 @@ export function IssuesScreen({
             Open on GitHub. Worklog copies each one once it has an assignee and a Target date or Week
             {schedule === undefined ? ', set on GitHub.' : ': set them here and Save writes them to GitHub.'}
           </p>
-          {/* One row per issue; on wide screens the owner's fields line up as columns. */}
+          {/* One row per issue; from medium screens up the owner's fields line up as columns. */}
           <div className="text-sm [&_button]:min-h-8 [&_button]:py-1 [&_input]:min-h-8 [&_input]:px-2 [&_input]:py-1 [&_select]:min-h-8 [&_select]:px-2 [&_select]:py-1" role="list" aria-label="Issues not scheduled yet">
             {schedule === undefined ? null : (
-              <div aria-hidden="true" className={`hidden gap-2 border-b border-line pb-1 text-xs font-semibold uppercase text-muted xl:grid ${waitingColumns}`}>
-                <span>Issue</span>
+              <div aria-hidden="true" className={`hidden gap-2 border-b border-line pb-1 text-xs font-semibold uppercase text-muted md:grid ${waitingColumns}`}>
+                <span className="md:hidden xl:block">Issue</span>
                 <span>Repository</span>
                 <span>Assignee</span>
                 <span>Target date</span>
