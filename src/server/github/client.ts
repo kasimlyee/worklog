@@ -15,8 +15,12 @@ export type GitHubErrorCode =
 
 export type PullRequestData = { readonly title: string; readonly state: PrState };
 
+export type GitHubUser = { readonly id: number; readonly login: string };
+
 export type GitHubClient = {
   readonly fetchPullRequest: (ref: PrRef) => Promise<Result<PullRequestData, GitHubErrorCode>>;
+  /** BR-62: a GitHub account by its login, for an invite. */
+  readonly fetchUser: (login: string) => Promise<Result<GitHubUser, GitHubErrorCode>>;
 };
 
 type ClientOptions = {
@@ -33,6 +37,8 @@ const pullResponse = z.object({
   state: z.enum(['open', 'closed']),
   merged_at: z.string().nullable(),
 });
+
+const userResponse = z.object({ id: z.number().int().positive(), login: z.string().min(1).max(39) });
 
 function statusError(response: Response): GitHubErrorCode {
   switch (response.status) {
@@ -51,35 +57,47 @@ function statusError(response: Response): GitHubErrorCode {
 
 /** docs/02 §8: one GET per PR, validated; `fetch` is injected so tests never call GitHub. */
 export function createGitHubClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 5000 }: ClientOptions): GitHubClient {
+  async function getJson(path: string): Promise<Result<unknown, GitHubErrorCode>> {
+    let response: Response;
+    try {
+      response = await fetchImpl(`${apiUrl}${path}`, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${token}`,
+          'X-GitHub-Api-Version': apiVersion,
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+        cache: 'no-store',
+      });
+    } catch (error) {
+      return err(error instanceof DOMException && error.name === 'TimeoutError' ? 'timeout' : 'network');
+    }
+    if (!response.ok) {
+      return err(statusError(response));
+    }
+    try {
+      return ok((await response.json()) as unknown);
+    } catch {
+      return err('invalid_response');
+    }
+  }
+
   return {
+    fetchUser: async (login) => {
+      const body = await getJson(`/users/${encodeURIComponent(login)}`);
+      if (!body.ok) {
+        return body;
+      }
+      const parsed = userResponse.safeParse(body.value);
+      return parsed.success ? ok(parsed.data) : err('invalid_response');
+    },
+
     fetchPullRequest: async ({ owner, repo, number }) => {
-      let response: Response;
-      try {
-        response = await fetchImpl(
-          `${apiUrl}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${String(number)}`,
-          {
-            headers: {
-              Accept: 'application/vnd.github+json',
-              Authorization: `Bearer ${token}`,
-              'X-GitHub-Api-Version': apiVersion,
-            },
-            signal: AbortSignal.timeout(timeoutMs),
-            cache: 'no-store',
-          },
-        );
-      } catch (error) {
-        return err(error instanceof DOMException && error.name === 'TimeoutError' ? 'timeout' : 'network');
+      const body = await getJson(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${String(number)}`);
+      if (!body.ok) {
+        return body;
       }
-      if (!response.ok) {
-        return err(statusError(response));
-      }
-      let body: unknown;
-      try {
-        body = await response.json();
-      } catch {
-        return err('invalid_response');
-      }
-      const parsed = pullResponse.safeParse(body);
+      const parsed = pullResponse.safeParse(body.value);
       if (!parsed.success) {
         return err('invalid_response');
       }

@@ -1,7 +1,7 @@
 import { AppLink as Link } from './app-link.tsx';
 import type { FormAction, PlainAction } from '#src/ui/view-models/forms.ts';
 import type { WorkloadVM } from '#src/ui/view-models/overview.ts';
-import type { GithubSettingsVM, PersonVM, PullRequestRowVM, SettingsVM } from '#src/ui/view-models/settings.ts';
+import type { GithubSettingsVM, MemberVM, PersonVM, PullRequestRowVM, SettingsVM } from '#src/ui/view-models/settings.ts';
 import { ActionButton } from './action-button.tsx';
 import { AreaReorder } from './area-reorder.tsx';
 import { ConfirmDialog } from './confirm-dialog.tsx';
@@ -229,12 +229,15 @@ export function PeopleScreen({
   create,
   rename,
   setArchived,
+  canManage = true,
 }: {
   readonly people: readonly PersonVM[];
   readonly workload?: readonly WorkloadVM[];
   readonly create: FormAction;
   readonly rename: FormAction;
   readonly setArchived: PlainAction;
+  /** BR-62: only the owner adds, renames and archives people; members see the list. */
+  readonly canManage?: boolean;
 }): React.JSX.Element {
   const active = people.filter((person) => !person.isArchived);
   const archived = people.filter((person) => person.isArchived);
@@ -246,9 +249,11 @@ export function PeopleScreen({
         <WorkloadTable workload={workload} />
       </Section>
       <Section title="People">
-        <ActionForm action={create} submitLabel="Add person" label="Add person" layout="row">
-          <TextField name="name" label="New person’s name" hideLabel required maxLength={80} placeholder="Add a person by name" />
-        </ActionForm>
+        {canManage ? (
+          <ActionForm action={create} submitLabel="Add person" label="Add person" layout="row">
+            <TextField name="name" label="New person’s name" hideLabel required maxLength={80} placeholder="Add a person by name" />
+          </ActionForm>
+        ) : null}
         {active.length === 0 ? (
           <div className="mt-4">
             <EmptyState>No people yet.</EmptyState>
@@ -268,23 +273,32 @@ export function PeopleScreen({
               <tbody>
                 {active.map((person) => (
                   <tr key={person.id}>
-                    <td>
-                      <ActionForm action={rename} submitLabel="Save" label={`Edit ${person.name}`} layout="row" submitVariant="secondary">
-                        <HiddenField name="personId" value={person.id} />
-                        <TextField name="name" label="Name" hideLabel defaultValue={person.name} required maxLength={80} />
-                        <TextField
-                          name="githubLogin"
-                          label={`GitHub login of ${person.name}`}
-                          hideLabel
-                          defaultValue={person.githubLogin}
-                          maxLength={39}
-                          placeholder="GitHub login"
-                        />
-                      </ActionForm>
-                    </td>
-                    <td className="text-right">
-                      <ActionButton action={setArchived} label="Archive" fields={{ personId: person.id, archived: 'true' }} accessibleLabel={`Archive ${person.name}`} />
-                    </td>
+                    {canManage ? (
+                      <>
+                        <td>
+                          <ActionForm action={rename} submitLabel="Save" label={`Edit ${person.name}`} layout="row" submitVariant="secondary">
+                            <HiddenField name="personId" value={person.id} />
+                            <TextField name="name" label="Name" hideLabel defaultValue={person.name} required maxLength={80} />
+                            <TextField
+                              name="githubLogin"
+                              label={`GitHub login of ${person.name}`}
+                              hideLabel
+                              defaultValue={person.githubLogin}
+                              maxLength={39}
+                              placeholder="GitHub login"
+                            />
+                          </ActionForm>
+                        </td>
+                        <td className="text-right">
+                          <ActionButton action={setArchived} label="Archive" fields={{ personId: person.id, archived: 'true' }} accessibleLabel={`Archive ${person.name}`} />
+                        </td>
+                      </>
+                    ) : (
+                      <td colSpan={2}>
+                        {person.name}
+                        {person.githubLogin === '' ? null : <span className="ml-2 text-sm text-muted">{person.githubLogin}</span>}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -292,7 +306,7 @@ export function PeopleScreen({
           </div>
         )}
       </Section>
-      {archived.length === 0 ? null : (
+      {archived.length === 0 || !canManage ? null : (
         <Section title="Archived">
           <ArchivedTable
             caption="Archived people"
@@ -303,6 +317,68 @@ export function PeopleScreen({
           />
         </Section>
       )}
+    </div>
+  );
+}
+
+/** BR-62: who else can sign in. Only the owner sees this page. */
+export function MembersScreen({
+  members,
+  invite,
+  remove,
+}: {
+  readonly members: readonly MemberVM[];
+  readonly invite: FormAction;
+  readonly remove: PlainAction;
+}): React.JSX.Element {
+  return (
+    <div>
+      <PageHeader title="Members" description="People you invited. They sign in with GitHub and can do everything except settings and invites." />
+      <Section title="Invite">
+        <ActionForm action={invite} submitLabel="Invite" label="Invite a member" layout="row">
+          <TextField name="githubLogin" label="Their GitHub login" hideLabel required maxLength={39} placeholder="GitHub login" />
+        </ActionForm>
+      </Section>
+      <Section title="Members">
+        {members.length === 0 ? (
+          <EmptyState>Nobody invited yet.</EmptyState>
+        ) : (
+          <div className={styles.tableWrap}>
+            <table>
+              <caption className="visually-hidden">Members</caption>
+              <thead>
+                <tr>
+                  <th scope="col">GitHub login</th>
+                  <th scope="col">Invited</th>
+                  <th scope="col">Last signed in</th>
+                  <th scope="col" className="w-0">
+                    <span className="visually-hidden">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {members.map((member) => (
+                  <tr key={member.id}>
+                    <td>{member.githubLogin}</td>
+                    <td>{member.invitedOn}</td>
+                    <td>{member.lastSignedIn ?? 'Not yet'}</td>
+                    <td className="text-right">
+                      <ConfirmDialog
+                        action={remove}
+                        triggerLabel="Remove"
+                        title={`Remove ${member.githubLogin}?`}
+                        message="They are signed out everywhere and can no longer sign in. Work they logged stays."
+                        confirmLabel="Remove"
+                        fields={{ memberId: member.id }}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
     </div>
   );
 }

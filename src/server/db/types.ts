@@ -254,8 +254,18 @@ export type GithubSyncRunsTable = {
 /** An open GitHub issue not copied yet, and what it lacks (BR-54). */
 export type GithubWaitingItem = { readonly url: string; readonly title: string; readonly missing: readonly string[] };
 
+/** BR-62: someone the owner invited; signs in with this GitHub account. */
+export type MembersTable = {
+  id: Generated<string>;
+  githubUserId: ColumnType<string, number | string, never>;
+  githubLogin: string;
+  invitedAt: Generated<Date>;
+  lastSignedInAt: Timestamp | null;
+};
+
 export type Database = {
   sessions: SessionsTable;
+  members: MembersTable;
   projects: ProjectsTable;
   areas: AreasTable;
   people: PeopleTable;
@@ -299,6 +309,7 @@ const userEnum = (nullable = false): ColumnSpec => ({ type: 'USER-DEFINED', null
 
 export const schemaContract = {
   sessions: { tokenHash: { type: 'bytea', nullable: false }, githubUserId: { type: 'bigint', nullable: false }, createdAt: tz, expiresAt: tz },
+  members: { id: uuid, githubUserId: { type: 'bigint', nullable: false }, githubLogin: text, invitedAt: tz, lastSignedInAt: tzNull },
   projects: {
     id: uuid, slug: text, name: text, description: text, archivedAt: tzNull,
     githubOwner: textNull, githubProjectNumber: { type: 'integer', nullable: true }, githubSince: dateNull, createdAt: tz, updatedAt: tz,

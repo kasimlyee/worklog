@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { appDatabase } from '#src/server/app-context.ts';
-import { requireSession } from '#src/server/auth/next-session.ts';
+import { requireOwner } from '#src/server/auth/next-session.ts';
 import {
   createArea, createPerson, createProject, renameArea, renamePerson, reorderAreas, setAreaArchived, setPersonArchived,
   setProjectArchived, updateProject,
@@ -12,7 +12,7 @@ import type { FormState } from '#src/ui/view-models/forms.ts';
 import { field, formObject, projectExists, projectGone, revalidateProject, toFormState } from './support.ts';
 
 export async function createProjectAction(_previous: FormState, formData: FormData): Promise<FormState> {
-  await requireSession();
+  await requireOwner();
   const result = await createProject(appDatabase(), formObject(formData));
   if (!result.ok) {
     return toFormState(result, formData, null);
@@ -22,7 +22,7 @@ export async function createProjectAction(_previous: FormState, formData: FormDa
 }
 
 export async function updateProjectAction(projectId: string, _previous: FormState, formData: FormData): Promise<FormState> {
-  await requireSession();
+  await requireOwner();
   const result = await updateProject(appDatabase(), projectId, formObject(formData));
   if (result.ok) {
     revalidatePath('/projects');
@@ -33,7 +33,7 @@ export async function updateProjectAction(projectId: string, _previous: FormStat
 
 /** BR-06 */
 export async function setProjectArchivedAction(projectId: string, formData: FormData): Promise<void> {
-  await requireSession();
+  await requireOwner();
   const archived = field(formData, 'archived') === 'true';
   await setProjectArchived(appDatabase(), projectId, archived);
   revalidatePath('/projects');
@@ -44,7 +44,7 @@ export async function setProjectArchivedAction(projectId: string, formData: Form
 }
 
 export async function createAreaAction(projectId: string, _previous: FormState, formData: FormData): Promise<FormState> {
-  await requireSession();
+  await requireOwner();
   if (!(await projectExists(projectId))) {
     return projectGone;
   }
@@ -56,7 +56,7 @@ export async function createAreaAction(projectId: string, _previous: FormState, 
 }
 
 export async function renameAreaAction(projectId: string, _previous: FormState, formData: FormData): Promise<FormState> {
-  await requireSession();
+  await requireOwner();
   const result = await renameArea(appDatabase(), projectId, field(formData, 'areaId'), formObject(formData));
   if (result.ok) {
     revalidateProject(projectId);
@@ -66,14 +66,14 @@ export async function renameAreaAction(projectId: string, _previous: FormState, 
 
 /** BR-06 */
 export async function setAreaArchivedAction(projectId: string, formData: FormData): Promise<void> {
-  await requireSession();
+  await requireOwner();
   await setAreaArchived(appDatabase(), projectId, field(formData, 'areaId'), field(formData, 'archived') === 'true');
   revalidateProject(projectId);
 }
 
 /** BR-07 */
 export async function reorderAreasAction(projectId: string, _previous: FormState, formData: FormData): Promise<FormState> {
-  await requireSession();
+  await requireOwner();
   const result = await reorderAreas(appDatabase(), projectId, formObject(formData, ['areaIds']));
   if (result.ok) {
     revalidateProject(projectId);
@@ -82,7 +82,7 @@ export async function reorderAreasAction(projectId: string, _previous: FormState
 }
 
 export async function createPersonAction(_previous: FormState, formData: FormData): Promise<FormState> {
-  await requireSession();
+  await requireOwner();
   const result = await createPerson(appDatabase(), formObject(formData));
   if (result.ok) {
     revalidatePath('/', 'layout');
@@ -91,7 +91,7 @@ export async function createPersonAction(_previous: FormState, formData: FormDat
 }
 
 export async function renamePersonAction(_previous: FormState, formData: FormData): Promise<FormState> {
-  await requireSession();
+  await requireOwner();
   const result = await renamePerson(appDatabase(), field(formData, 'personId'), formObject(formData));
   if (result.ok) {
     revalidatePath('/', 'layout');
@@ -101,7 +101,7 @@ export async function renamePersonAction(_previous: FormState, formData: FormDat
 
 /** BR-06 */
 export async function setPersonArchivedAction(formData: FormData): Promise<void> {
-  await requireSession();
+  await requireOwner();
   await setPersonArchived(appDatabase(), field(formData, 'personId'), field(formData, 'archived') === 'true');
   revalidatePath('/', 'layout');
 }

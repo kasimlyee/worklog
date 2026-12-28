@@ -12,7 +12,7 @@ import { PlanItemScreen } from './plan-item-screen.tsx';
 import { PlansScreen } from './plans-screen.tsx';
 import { ProjectsScreen } from './projects-screen.tsx';
 import { ReportsScreen } from './reports-screen.tsx';
-import { PeopleScreen, PullRequestsScreen, SettingsScreen } from './settings-screens.tsx';
+import { MembersScreen, PeopleScreen, PullRequestsScreen, SettingsScreen } from './settings-screens.tsx';
 import { SignInScreen } from './sign-in-screen.tsx';
 import { ProjectHeader } from './project-header.tsx';
 import { AppShell } from './app-shell.tsx';
@@ -594,6 +594,30 @@ describe('settings, people, pull requests', () => {
     render(<PeopleScreen people={f.people} create={formAction} rename={formAction} setArchived={plainAction} />);
 
     expect(screen.getByLabelText<HTMLInputElement>('GitHub login of Ali').value).toBe('ali-dev');
+  });
+
+  it('BR-62: a member sees people and their logins but cannot add, rename or archive them', () => {
+    render(<PeopleScreen people={f.people} create={formAction} rename={formAction} setArchived={plainAction} canManage={false} />);
+
+    expect(screen.getByText('ali-dev')).toBeDefined();
+    expect(screen.queryByLabelText('GitHub login of Ali')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add person' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Archive Ali' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restore Former Dev' })).toBeNull();
+  });
+
+  it('BR-62: the owner invites members and sees when each last signed in', () => {
+    const members = [
+      { id: 'm1', githubLogin: 'Sam-Dev', invitedOn: '27 Dec 2026', lastSignedIn: '28 Dec 2026' },
+      { id: 'm2', githubLogin: 'lee', invitedOn: '28 Dec 2026', lastSignedIn: null },
+    ];
+    render(<MembersScreen members={members} invite={formAction} remove={plainAction} />);
+
+    expect(screen.getByRole('button', { name: 'Invite' })).toBeDefined();
+    const lee = screen.getByRole('row', { name: /lee/ });
+    expect(within(lee).getAllByRole('cell').slice(0, 3).map((cell) => cell.textContent)).toEqual(['lee', '28 Dec 2026', 'Not yet']);
+    expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(2);
+    expectHeadingOrder();
   });
 
   it('BR-06: people can be renamed, archived and restored', () => {

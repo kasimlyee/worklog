@@ -38,6 +38,15 @@ export async function requireSession(): Promise<Session> {
   return session;
 }
 
+/** BR-62: the owner's session; anyone else goes back to the projects. */
+export async function requireOwner(): Promise<Session> {
+  const session = await requireSession();
+  if (session.role !== 'owner') {
+    redirect('/projects');
+  }
+  return session;
+}
+
 /** Deletes the session row and the cookie. */
 export async function signOut(): Promise<void> {
   await endSession(appDb(), await currentToken());

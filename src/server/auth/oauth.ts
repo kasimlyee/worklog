@@ -5,7 +5,8 @@ import { log } from '#src/server/log.ts';
 import { err, ok, type Result } from '#src/lib/result.ts';
 import { clearCookie, cookieName, readCookie, serializeCookie, usesSecureCookies } from './cookies.ts';
 import { safeRedirectPath } from './safe-redirect.ts';
-import { createSession, sessionLifetimeMs } from './sessions.ts';
+import { touchMemberSignIn } from '#src/server/repositories/members.ts';
+import { createSession, roleOf, sessionLifetimeMs } from './sessions.ts';
 import { randomToken, tokensMatch, type RandomToken } from './tokens.ts';
 
 const stateLifetimeSeconds = 10 * 60;
@@ -139,9 +140,14 @@ export async function completeSignIn(request: Request, deps: OAuthDeps): Promise
     log('error', 'auth.github_failed', { code: userId.error });
     return page(502, 'GitHub unavailable', 'Could not confirm your GitHub account. Please try again.', [clearState]);
   }
-  if (userId.value !== deps.config.allowedUserId) {
+  // BR-62: the owner, or someone the owner invited.
+  const role = await roleOf(deps.db, userId.value, deps.config.allowedUserId);
+  if (role === null) {
     log('warn', 'auth.user_not_allowed');
-    return page(403, 'Not allowed', 'This GitHub account cannot use this app.', [clearState]);
+    return page(403, 'Not allowed', 'This GitHub account cannot use this app. Ask the owner for an invite.', [clearState]);
+  }
+  if (role === 'member') {
+    await touchMemberSignIn(deps.db, userId.value, deps.now());
   }
 
   const session = await createSession(deps.db, userId.value, deps.now(), deps.random);

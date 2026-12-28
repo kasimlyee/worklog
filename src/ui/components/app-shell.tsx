@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import { AppLink as Link } from './app-link.tsx';
 import { NavigationProgress } from './navigation-progress.tsx';
 import type { PlainAction } from '#src/ui/view-models/forms.ts';
-import { peopleHref, projectsHref } from '#src/ui/routes.ts';
+import { membersHref, peopleHref, projectsHref } from '#src/ui/routes.ts';
 
 const navLink =
   'flex items-center gap-3 rounded-sm px-3 py-2 text-sm font-semibold text-side-muted no-underline hover:bg-side-hover hover:text-side-fg';
@@ -22,7 +22,16 @@ function Icon({ path, always = false }: { readonly path: string; readonly always
  * skip link, and the main landmark. A project's own navigation joins the sidebar from
  * `ProjectFrame`.
  */
-export function AppShell({ signOut, children }: { readonly signOut: PlainAction; readonly children: React.ReactNode }): React.JSX.Element {
+export function AppShell({
+  signOut,
+  isOwner = false,
+  children,
+}: {
+  readonly signOut: PlainAction;
+  /** BR-62: the owner also gets Members. */
+  readonly isOwner?: boolean;
+  readonly children: React.ReactNode;
+}): React.JSX.Element {
   return (
     <div className="lg:pl-64">
       <Suspense fallback={null}>
@@ -48,6 +57,12 @@ export function AppShell({ signOut, children }: { readonly signOut: PlainAction;
             <Icon path="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3.5 3.5 0 0 1 0 6.5M21 20c0-2.5-1.5-4.6-3.5-5.5" />
             People
           </Link>
+          {isOwner ? (
+            <Link className={navLink} href={membersHref}>
+              <Icon path="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4.4 3.6-8 8-8s8 3.6 8 8M19 8v6M16 11h6" />
+              Members
+            </Link>
+          ) : null}
         </nav>
         <form action={signOut} className="lg:mt-auto lg:border-t lg:border-side-line lg:pt-3">
           <button

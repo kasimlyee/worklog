@@ -29,3 +29,4 @@ export function planExportHref(projectId: string, kind: 'weekly' | 'monthly', st
 
 export const projectsHref: Route = '/projects';
 export const peopleHref: Route = '/people';
+export const membersHref: Route = '/members';

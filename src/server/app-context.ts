@@ -6,6 +6,7 @@ import { env } from '#src/server/env.ts';
 import { createGitHubClient } from '#src/server/github/client.ts';
 import { createWorkClient } from '#src/server/github/work.ts';
 import type { SyncDeps } from '#src/server/services/github-sync.ts';
+import type { MemberDeps } from '#src/server/services/members.ts';
 import type { PullRequestDeps } from '#src/server/services/pull-requests.ts';
 
 /** BR-02: today in the app time zone, from the real clock. */
@@ -32,6 +33,16 @@ export function appSyncDeps(): SyncDeps {
     work: createWorkClient({ fetch, apiUrl: config.GITHUB_API_URL, token: config.GITHUB_PR_TOKEN }),
     timeZone: config.APP_TIME_ZONE,
     now: () => new Date(),
+  };
+}
+
+/** BR-62: inviting members: the database, GitHub (to read the account) and the owner's id. */
+export function appMemberDeps(): MemberDeps {
+  const config = env();
+  return {
+    db: appDb(),
+    github: createGitHubClient({ fetch, apiUrl: config.GITHUB_API_URL, token: config.GITHUB_PR_TOKEN }),
+    ownerUserId: config.ALLOWED_GITHUB_USER_ID,
   };
 }
 

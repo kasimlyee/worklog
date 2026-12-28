@@ -13,7 +13,7 @@ export default async function ProjectLayout({ children, params }: LayoutProps<'/
   const { projectId } = await params;
   // Started together: the session check gates the response (a failure redirects before any
   // of this is rendered), and the project and chrome queries save two round trips.
-  const [, project, chrome] = await Promise.all([requireSession(), requireProject(projectId), loadChrome(projectId)]);
+  const [session, project, chrome] = await Promise.all([requireSession(), requireProject(projectId), loadChrome(projectId)]);
   const today = appToday();
   const { overdueCount } = chrome;
   const pickers = toPickers(chrome.options);
@@ -22,7 +22,7 @@ export default async function ProjectLayout({ children, params }: LayoutProps<'/
       side={
         <>
           <ProjectHeader project={{ id: project.id, name: project.name, isArchived: project.isArchived, overdueCount }} />
-          <ProjectNav projectId={project.id} />
+          <ProjectNav projectId={project.id} showSettings={session.role === 'owner'} />
         </>
       }
     >

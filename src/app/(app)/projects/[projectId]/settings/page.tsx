@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { appDatabase, appTimeZone } from '#src/server/app-context.ts';
 import { linkGithubProjectAction, syncGithubNowAction } from '#src/server/actions/github.ts';
 import { getGithubSettings } from '#src/server/services/github-sync.ts';
-import { requireSession } from '#src/server/auth/next-session.ts';
+import { requireOwner } from '#src/server/auth/next-session.ts';
 import {
   createAreaAction, renameAreaAction, reorderAreasAction, setAreaArchivedAction, setProjectArchivedAction, updateProjectAction,
 } from '#src/server/actions/projects.ts';
@@ -14,7 +14,7 @@ import { requireProject } from '#src/app/_lib/loaders.ts';
 export const metadata: Metadata = { title: 'Settings' };
 
 export default async function SettingsPage({ params }: PageProps<'/projects/[projectId]/settings'>): Promise<React.JSX.Element> {
-  await requireSession();
+  await requireOwner();
   const project = await requireProject((await params).projectId);
   const [areas, github] = await Promise.all([
     listAreas(appDatabase(), project.id, { includeArchived: true }),

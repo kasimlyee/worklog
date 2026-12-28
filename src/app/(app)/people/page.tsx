@@ -10,7 +10,7 @@ import { PeopleScreen } from '#src/ui/components/settings-screens.tsx';
 export const metadata: Metadata = { title: 'People' };
 
 export default async function PeoplePage(): Promise<React.JSX.Element> {
-  await requireSession();
+  const session = await requireSession();
   const [people, workload] = await Promise.all([listPeople(appDatabase(), { includeArchived: true }), getWorkload(appDatabase(), appToday())]);
-  return <PeopleScreen people={people.map(toPersonVM)} workload={toWorkloadVM(workload)} create={createPersonAction} rename={renamePersonAction} setArchived={setPersonArchivedAction} />;
+  return <PeopleScreen people={people.map(toPersonVM)} workload={toWorkloadVM(workload)} create={createPersonAction} rename={renamePersonAction} setArchived={setPersonArchivedAction} canManage={session.role === 'owner'} />;
 }

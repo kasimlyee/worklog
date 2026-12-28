@@ -8,6 +8,7 @@ import type { Note } from '#src/server/services/notes.ts';
 import type { PlanItem, PlanView } from '#src/server/services/plans.ts';
 import { isInPeriod, periodLabel, shiftPeriod, type Horizon } from '#src/server/domain/plans.ts';
 import type { Area, Person } from '#src/server/services/projects.ts';
+import type { Member } from '#src/server/services/members.ts';
 import type { PullRequest } from '#src/server/services/pull-requests.ts';
 import type { Release } from '#src/server/services/releases.ts';
 import type { PickerOptions } from '#src/server/services/project-chrome.ts';
@@ -21,7 +22,7 @@ import type { IssueHistory } from '#src/server/services/issue-history.ts';
 import type { NoteFormValues, NoteVM } from '#src/ui/view-models/notes.ts';
 import type { PlanItemDetailVM, PlanItemVM, PlansVM } from '#src/ui/view-models/plans.ts';
 import type { ReleaseDetailVM, ReleaseVM } from '#src/ui/view-models/releases.ts';
-import type { AreaVM, GithubSettingsVM, PersonVM, PullRequestRowVM } from '#src/ui/view-models/settings.ts';
+import type { AreaVM, GithubSettingsVM, MemberVM, PersonVM, PullRequestRowVM } from '#src/ui/view-models/settings.ts';
 import type { GithubSettings, SyncCounts } from '#src/server/services/github-sync.ts';
 import { deadlineTag, issuePriorityTag, issueStatusTag, planStatusTag, prStateTag, releaseStatusTag } from './status.ts';
 
@@ -494,5 +495,17 @@ export function toGithubSettingsVM(settings: GithubSettings, timeZone: string): 
             error: run.error ?? '',
           },
     waiting: (run?.waiting ?? []).map((item) => ({ url: item.url, title: item.title, missing: item.missing.join(' and ') })),
+  };
+}
+
+/** BR-62 */
+export function toMemberVM(member: Member, timeZone: string): MemberVM {
+  const when = (date: Date): string =>
+    new Intl.DateTimeFormat('en-GB', { timeZone, day: 'numeric', month: 'short', year: 'numeric' }).format(date);
+  return {
+    id: member.id,
+    githubLogin: member.githubLogin,
+    invitedOn: when(member.invitedAt),
+    lastSignedIn: member.lastSignedInAt === null ? null : when(member.lastSignedInAt),
   };
 }

@@ -3,7 +3,9 @@ import { testDb } from '#tests/setup/test-db.ts';
 import { aProject } from '#tests/fixtures/builders.ts';
 import * as auth from './auth.ts';
 import * as entries from './entries.ts';
+import * as github from './github.ts';
 import * as issues from './issues.ts';
+import * as members from './members.ts';
 import * as notes from './notes.ts';
 import * as plans from './plans.ts';
 import * as projects from './projects.ts';
@@ -38,12 +40,15 @@ vi.mock('next/navigation', () => ({
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('#src/server/db/app-db.ts', () => ({ appDb: () => testDb() }));
 
-const modules = { auth, entries, issues, notes, plans, projects, pullRequests, releases };
-const actions = Object.entries(modules).flatMap(([moduleName, module]) =>
-  Object.entries(module)
-    .filter((entry): entry is [string, (...args: unknown[]) => Promise<unknown>] => typeof entry[1] === 'function')
-    .map(([name, action]) => ({ name: `${moduleName}.${name}`, action })),
-);
+const actionsOf = (modules: Readonly<Record<string, object>>): { name: string; action: (...args: unknown[]) => Promise<unknown> }[] =>
+  Object.entries(modules).flatMap(([moduleName, module]) =>
+    Object.entries(module)
+      .filter((entry): entry is [string, (...args: unknown[]) => Promise<unknown>] => typeof entry[1] === 'function')
+      .map(([name, action]) => ({ name: `${moduleName}.${name}`, action })),
+  );
+const actions = actionsOf({ auth, entries, github, issues, members, notes, plans, projects, pullRequests, releases });
+// BR-62: settings, people and invites.
+const ownerActions = actionsOf({ github, members, projects });
 
 const env = {
   APP_URL: 'https://worklog.example.com',
@@ -107,5 +112,26 @@ describe('Server Actions without a valid session', () => {
       const outcome = await attempt(action, project.id);
       expect(outcome instanceof Redirect ? outcome.location : outcome, name).toBe('/sign-in');
     }
+  });
+});
+
+describe('Server Actions with a member session', () => {
+  it('BR-62: every owner-only action sends a member back to the projects and changes nothing', async () => {
+    const { createSession } = await import('#src/server/auth/sessions.ts');
+    const { insertMember } = await import('#src/server/repositories/members.ts');
+    await insertMember(testDb(), { githubUserId: 77, githubLogin: 'sam-dev' });
+    const { token } = await createSession(testDb(), 77, new Date());
+    cookieValue.current = token;
+    const project = await aProject(testDb(), { name: 'Original' });
+
+    expect(ownerActions.length).toBeGreaterThan(10);
+    for (const { name, action } of ownerActions) {
+      const outcome = await attempt(action, project.id);
+      expect(outcome instanceof Redirect ? outcome.location : outcome, name).toBe('/projects');
+    }
+
+    expect(await testDb().selectFrom('projects').select(['name', 'githubOwner']).execute()).toEqual([{ name: 'Original', githubOwner: null }]);
+    expect(await testDb().selectFrom('people').selectAll().execute()).toEqual([]);
+    expect(await testDb().selectFrom('members').select('githubLogin').execute()).toEqual([{ githubLogin: 'sam-dev' }]);
   });
 });

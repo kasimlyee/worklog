@@ -25,4 +25,7 @@ export type GithubSettingsVM = {
 
 export type PersonVM = { readonly id: string; readonly name: string; readonly githubLogin: string; readonly isArchived: boolean };
 
+/** BR-62 */
+export type MemberVM = { readonly id: string; readonly githubLogin: string; readonly invitedOn: string; readonly lastSignedIn: string | null };
+
 export type PullRequestRowVM = PullRequestVM & { readonly owner: string };

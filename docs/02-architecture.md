@@ -430,18 +430,19 @@ The single most likely source of subtle bugs. Rules:
 
 ## 7. Authentication
 
-Single user, GitHub OAuth (an OAuth App owned by Kasim), no third-party auth library.
+The owner and invited members (BR-62), GitHub OAuth (an OAuth App owned by Kasim), no third-party auth library.
 
 **Sign in**
 1. `GET /auth/github` creates a 32-byte random `state`, stores it in cookie `__Host-oauth_state` (HttpOnly, Secure, SameSite=Lax, Path=/, 10 minutes) and redirects to GitHub's authorize URL with `client_id`, `redirect_uri` (`{APP_URL}/auth/github/callback`), `state`, no scopes, `allow_signup=false`.
 2. `GET /auth/github/callback` compares `state` with the cookie using `crypto.timingSafeEqual`, then deletes the cookie. Mismatch → 400.
 3. Exchanges `code` for an access token, calls `GET https://api.github.com/user`, validates the response with zod.
-4. If the numeric GitHub **user id** (immutable; logins can be renamed) is not `ALLOWED_GITHUB_USER_ID` → 403 page. No session.
+4. If the numeric GitHub **user id** (immutable; logins can be renamed) is neither `ALLOWED_GITHUB_USER_ID` (the owner) nor a row in `members` → 403 page. No session.
 5. Otherwise: create a 32-byte random session token, store its **SHA-256 hash** with an expiry of 30 days, set cookie `__Host-session` (HttpOnly, Secure, SameSite=Lax, Path=/). The GitHub access token is discarded — never stored.
 6. Delete expired session rows (cheap, no cron).
 
 **Every request**
 - The session service works on a plain token string, so it is testable without Next.js. `requireSession()` in `auth/next-session.ts` is the thin adapter: it reads the cookie, calls the service (hash, look up a non-expired row), and redirects to `/sign-in` otherwise.
+- Each request also checks the session's user is still the owner or a member, so removing a member ends their access at once. `requireOwner()` guards the owner-only pages and actions (BR-62) and sends a member to `/projects`.
 - It is called in **every** layout/page, Server Action and Route Handler. `proxy.ts` only does a cookie-presence redirect for speed — it is never trusted as the security boundary.
 
 **Sign out** is a Server Action (POST) that deletes the row and clears the cookie.
@@ -490,7 +491,7 @@ ReportRequest ──▶ load (repositories, fixed queries) ──▶ ReportData
 
 | Threat | Control |
 |---|---|
-| Anyone else signing in | GitHub user-id allow-list; session check in every adapter (§7) |
+| Anyone else signing in | Owner id plus invited members' GitHub user ids; session check in every adapter (§7) |
 | Session theft | Opaque random token, hashed at rest, `__Host-` HttpOnly Secure cookie, 30-day expiry, sign-out deletes server-side |
 | CSRF | SameSite=Lax cookies; Server Actions are POST with Next.js origin checks; OAuth `state`; all GET handlers are read-only |
 | XSS | React escaping; markdown-it `html: false`; strict nonce-based CSP from `proxy.ts`; no `dangerouslySetInnerHTML` except the markdown renderer output |
@@ -515,7 +516,7 @@ All configuration is environment variables, parsed once with zod in `server/env.
 | `DATABASE_URL` | Neon pooled URL | App runtime |
 | `DATABASE_URL_DIRECT` | Neon direct URL | Migrations only |
 | `GITHUB_OAUTH_CLIENT_ID` / `_SECRET` | | OAuth App credentials |
-| `ALLOWED_GITHUB_USER_ID` | `1234567` | Numeric id, not the login |
+| `ALLOWED_GITHUB_USER_ID` | `1234567` | The owner's numeric id, not the login |
 | `GITHUB_PR_TOKEN` | `github_pat_…` | Fine-grained, read-only pull requests |
 | `GITHUB_ALLOWED_ORGS` | `suds-tech` | Comma-separated |
 | `GITHUB_API_URL` | `https://api.github.com` | Optional, defaults to GitHub. Must be `https://`, or `http://localhost:{port}` for the E2E fake. Never set in production. |

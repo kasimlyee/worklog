@@ -8,7 +8,7 @@ This document defines *what* Worklog does. *How* it is built is in `02-architect
 
 ## 1. Purpose
 
-Worklog is a single user's notebook for running engineering work across several projects:
+Worklog is the owner's notebook for running engineering work across several projects, shared with the people the owner invites (BR-62):
 
 1. Plan work by day, week and month.
 2. Assign plan items and issues to developers and track them against dates.
@@ -167,6 +167,7 @@ Every task is a GitHub issue on a GitHub Project, every issue is finished by a p
 - **BR-59** A **release published on GitHub** in one of the project's repositories, on or after the first day, is copied as a **released** release named by its repository and tag (`nestly_server v2.1.0`), on the day it was published, with its notes and the pull requests they list. Copied releases are read-only here.
 - **BR-60** A copied pull request's **Issue**, **Cause** and **Fix** come from its `Issue:`, `Cause:` and `Fix:` lines. Without them, what it changed is the Fix, joined by "; ": the bold lead of each list item or paragraph; without any, the items of its first list, each by the words before its colon or its first sentence; without a list, its first paragraph of prose. Sections about checks, tests, devices or review are left out, and so are sentences that only name issues ("Closes #12."). A pull request that fixes no issue also gets an Issue: its first paragraph, or its title when that paragraph is already the Fix. Entries copied before a pull request had notes are filled in once by a later sync; notes already there are never replaced.
 - **BR-61** A repository renamed on GitHub keeps its work here. Each sync looks up, on GitHub, the repositories that notd's pull requests, issue links and releases name, or that a pull request's "Fixes owner/repo#12" names, when they are not on the GitHub Project. Where GitHub answers with a new name, those rows take it before anything is matched, and the pull request's references are read under it. A pull request already here under the new name keeps that row, and the old row's links move to it. Issue links match whatever their case.
+- **BR-62** The owner (`ALLOWED_GITHUB_USER_ID`) invites members by GitHub login; the invite keeps the account's numeric id, read from GitHub, so a later change of login keeps access. Members sign in with GitHub like the owner and can do everything except: project settings (details, areas, the GitHub link, Sync now), creating or archiving projects, adding, renaming or archiving people (they see the People page and workload), and the Members page. Removing a member signs them out everywhere; the work they logged stays.
 
 ### 4.8 Deletion
 

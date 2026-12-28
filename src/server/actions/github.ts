@@ -1,14 +1,14 @@
 'use server';
 
 import { appAllowedOrgs, appDatabase, appSyncDeps } from '#src/server/app-context.ts';
-import { requireSession } from '#src/server/auth/next-session.ts';
+import { requireOwner } from '#src/server/auth/next-session.ts';
 import { linkGithubProject, syncProjects } from '#src/server/services/github-sync.ts';
 import type { FormState } from '#src/ui/view-models/forms.ts';
 import { formObject, revalidateProject, toFormState } from './support.ts';
 
 /** BR-51 */
 export async function linkGithubProjectAction(projectId: string, _previous: FormState, formData: FormData): Promise<FormState> {
-  await requireSession();
+  await requireOwner();
   const result = await linkGithubProject(appDatabase(), appAllowedOrgs(), projectId, formObject(formData));
   if (result.ok) {
     revalidateProject(projectId);
@@ -18,7 +18,7 @@ export async function linkGithubProjectAction(projectId: string, _previous: Form
 
 /** BR-56: sync this project now instead of waiting for the next scheduled run. */
 export async function syncGithubNowAction(projectId: string): Promise<FormState> {
-  await requireSession();
+  await requireOwner();
   const [result] = await syncProjects(appSyncDeps(), { projectId });
   revalidateProject(projectId);
   if (result === undefined) {

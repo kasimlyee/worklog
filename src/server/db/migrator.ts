@@ -11,6 +11,7 @@ import * as planItemDescription from './migrations/0007_plan_item_description.ts
 import * as finishItemsOfFixedIssues from './migrations/0008_finish_items_of_fixed_issues.ts';
 import * as githubSync from './migrations/0009_github_sync.ts';
 import * as githubKindsReleases from './migrations/0010_github_kinds_releases.ts';
+import * as members from './migrations/0011_members.ts';
 
 // Listed explicitly (not read from disk) so the bundle and plain Node agree on the set.
 const migrations: Readonly<Record<string, Migration>> = {
@@ -24,6 +25,7 @@ const migrations: Readonly<Record<string, Migration>> = {
   '0008_finish_items_of_fixed_issues': finishItemsOfFixedIssues,
   '0009_github_sync': githubSync,
   '0010_github_kinds_releases': githubKindsReleases,
+  '0011_members': members,
 };
 
 export async function migrateToLatest(db: Db): Promise<MigrationResultSet> {

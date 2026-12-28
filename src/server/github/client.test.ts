@@ -57,4 +57,17 @@ describe('GitHub client', () => {
 
     expect(await client.fetchPullRequest(ref)).toEqual({ ok: false, error: code });
   });
+
+  it('BR-62: looks up a GitHub account by login', async () => {
+    const { client, fetchMock } = clientReturning(Response.json({ id: 77, login: 'Sam-Dev', name: 'Sam' }));
+
+    expect(await client.fetchUser('sam-dev')).toEqual({ ok: true, value: { id: 77, login: 'Sam-Dev' } });
+    expect(fetchMock).toHaveBeenCalledWith('https://api.github.com/users/sam-dev', expect.objectContaining({ cache: 'no-store' }));
+  });
+
+  it('BR-62: an unknown login is not found', async () => {
+    const { client } = clientReturning(new Response('{}', { status: 404 }));
+
+    expect(await client.fetchUser('nobody-here')).toEqual({ ok: false, error: 'not_found_or_no_access' });
+  });
 });

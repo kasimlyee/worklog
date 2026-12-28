@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { testDb } from '#tests/setup/test-db.ts';
 import { completeSignIn, startSignIn, type OAuthDeps } from './oauth.ts';
+import { insertMember } from '#src/server/repositories/members.ts';
 import { findSession } from './sessions.ts';
 
 const config = {
@@ -90,7 +91,7 @@ describe('GET /auth/github/callback', () => {
     const cookies = response.headers.getSetCookie();
     expect(cookies).toContain('__Host-oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
     expect(cookies).toContain('__Host-session=session-token; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000');
-    await expect(findSession(testDb(), 'session-token', now)).resolves.toMatchObject({ githubUserId: '1234' });
+    await expect(findSession(testDb(), 'session-token', now, config.allowedUserId)).resolves.toMatchObject({ githubUserId: '1234', role: 'owner' });
   });
 
   it('never stores the GitHub access token', async () => {
@@ -127,6 +128,16 @@ describe('GET /auth/github/callback', () => {
     expect(response.status).toBe(403);
     expect(response.headers.getSetCookie().some((c) => c.startsWith('__Host-session'))).toBe(false);
     expect(await testDb().selectFrom('sessions').selectAll().execute()).toEqual([]);
+  });
+
+  it('BR-62: signs in an invited member and records when', async () => {
+    await insertMember(testDb(), { githubUserId: 999, githubLogin: 'sam-dev' });
+
+    const response = await completeSignIn(callback('code=abc&state=s1', stateCookie('s1')), deps(fakeGitHub(goodToken, user(999))));
+
+    expect(response.status).toBe(302);
+    await expect(findSession(testDb(), 'session-token', now, config.allowedUserId)).resolves.toMatchObject({ githubUserId: '999', role: 'member' });
+    expect(await testDb().selectFrom('members').select('lastSignedInAt').executeTakeFirst()).toEqual({ lastSignedInAt: now });
   });
 
   it.each([

@@ -26,7 +26,8 @@ const link = [
   'lg:aria-[current=page]:bg-side-active lg:aria-[current=page]:text-side-fg',
 ].join(' ');
 
-export function ProjectNav({ projectId }: { readonly projectId: string }): React.JSX.Element {
+/** `showSettings`: BR-62, only the owner sees the project's settings. */
+export function ProjectNav({ projectId, showSettings = true }: { readonly projectId: string; readonly showSettings?: boolean }): React.JSX.Element {
   const pathname = usePathname();
   const base = projectHref(projectId);
   const current = (section: ProjectSection): boolean =>
@@ -37,7 +38,7 @@ export function ProjectNav({ projectId }: { readonly projectId: string }): React
       className="sticky top-0 z-5 -mx-4 mb-6 overflow-x-auto border-b border-line bg-page px-4 sm:-mx-8 sm:px-8 lg:static lg:m-0 lg:overflow-visible lg:border-b-0 lg:bg-transparent lg:p-0"
     >
       <ul className="flex gap-1 lg:flex-col lg:gap-0.5">
-        {sections.map(({ section, label, icon }) => (
+        {sections.filter(({ section }) => showSettings || section !== 'settings').map(({ section, label, icon }) => (
           <li key={label}>
             <Link className={link} href={projectHref(projectId, section)} aria-current={current(section) ? 'page' : undefined}>
               <svg className="flex-none group-aria-[current=page]:text-accent lg:group-aria-[current=page]:text-side-fg" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
