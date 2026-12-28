@@ -22,7 +22,8 @@ export function contentSecurityPolicy(
     // 'strict-dynamic' lets Next.js's nonce'd bootstrap load its own chunks.
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDevelopment ? " 'unsafe-eval'" : ''}`,
     `style-src 'self'${isDevelopment ? " 'unsafe-inline'" : ` 'nonce-${nonce}'`}`,
-    "img-src 'self' data: blob:",
+    // BR-62: GitHub avatars on the Members page.
+    "img-src 'self' data: blob: https://avatars.githubusercontent.com",
     "font-src 'self'",
     `connect-src 'self'${r2}`,
     "object-src 'none'",

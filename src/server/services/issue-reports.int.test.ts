@@ -27,6 +27,7 @@ function fakes(overrides: Overrides = {}) {
   const github: GitHubClient = {
     fetchPullRequest: () => Promise.resolve(err('not_found_or_no_access')),
     fetchUser: () => Promise.resolve(err('not_found_or_no_access')),
+    listOrgMembers: () => Promise.resolve(ok([])),
     createIssue: (repository, issue) => {
       created.push({ repo: `${repository.owner}/${repository.repo}`, ...issue });
       const assignees = (issue.assignees ?? []).filter((login) => !(overrides.dropped ?? []).includes(login));

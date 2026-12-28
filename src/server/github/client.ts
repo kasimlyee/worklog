@@ -17,6 +17,9 @@ export type PullRequestData = { readonly title: string; readonly state: PrState 
 
 export type GitHubUser = { readonly id: number; readonly login: string };
 
+/** BR-62: an account as the owner sees it before inviting: who it is, not just a login. */
+export type GitHubAccount = GitHubUser & { readonly name: string | null; readonly avatarUrl: string | null; readonly profileUrl: string };
+
 export type CreatedIssue = {
   readonly id: number;
   readonly number: number;
@@ -28,7 +31,9 @@ export type CreatedIssue = {
 export type GitHubClient = {
   readonly fetchPullRequest: (ref: PrRef) => Promise<Result<PullRequestData, GitHubErrorCode>>;
   /** BR-62: a GitHub account by its login, for an invite. */
-  readonly fetchUser: (login: string) => Promise<Result<GitHubUser, GitHubErrorCode>>;
+  readonly fetchUser: (login: string) => Promise<Result<GitHubAccount, GitHubErrorCode>>;
+  /** BR-62: an organisation's members (the token needs organisation Members: read). */
+  readonly listOrgMembers: (org: string) => Promise<Result<readonly GitHubAccount[], GitHubErrorCode>>;
   /** BR-63: opens an issue (the token needs Issues: write on the repository). */
   readonly createIssue: (
     repository: { readonly owner: string; readonly repo: string },
@@ -65,7 +70,25 @@ const createdIssueResponse = z.object({
 
 const projectItemResponse = z.object({ node_id: z.string().min(1) });
 
-const userResponse = z.object({ id: z.number().int().positive(), login: z.string().min(1).max(39) });
+// Avatars are shown only from GitHub's avatar host, the one the CSP allows.
+const avatarUrl = z
+  .string()
+  .nullish()
+  .transform((url) => (url?.startsWith('https://avatars.githubusercontent.com/') === true ? url : null));
+
+const userResponse = z.object({
+  id: z.number().int().positive(),
+  login: z.string().min(1).max(39),
+  name: z.string().nullish().transform((name) => (name === undefined || name === null || name.trim() === '' ? null : name.trim().slice(0, 100))),
+  avatar_url: avatarUrl,
+  html_url: z.url(),
+});
+
+const orgMembersResponse = z.array(userResponse.omit({ name: true }));
+
+/** Org members per page, and how many pages at most (GitHub allows 100 per page). */
+const membersPerPage = 100;
+const maxMemberPages = 5;
 
 function statusError(response: Response): GitHubErrorCode {
   switch (response.status) {
@@ -138,7 +161,30 @@ export function createGitHubClient({ fetch: fetchImpl, apiUrl, token, timeoutMs 
         return body;
       }
       const parsed = userResponse.safeParse(body.value);
-      return parsed.success ? ok(parsed.data) : err('invalid_response');
+      if (!parsed.success) {
+        return err('invalid_response');
+      }
+      const { id, login: userLogin, name, avatar_url: avatar, html_url: profileUrl } = parsed.data;
+      return ok({ id, login: userLogin, name, avatarUrl: avatar, profileUrl });
+    },
+
+    listOrgMembers: async (org) => {
+      const members: GitHubAccount[] = [];
+      for (let page = 1; page <= maxMemberPages; page += 1) {
+        const body = await getJson(`/orgs/${encodeURIComponent(org)}/members?per_page=${String(membersPerPage)}&page=${String(page)}`);
+        if (!body.ok) {
+          return body;
+        }
+        const parsed = orgMembersResponse.safeParse(body.value);
+        if (!parsed.success) {
+          return err('invalid_response');
+        }
+        members.push(...parsed.data.map((user) => ({ id: user.id, login: user.login, name: null, avatarUrl: user.avatar_url, profileUrl: user.html_url })));
+        if (parsed.data.length < membersPerPage) {
+          break;
+        }
+      }
+      return ok(members);
     },
 
     fetchPullRequest: async ({ owner, repo, number }) => {

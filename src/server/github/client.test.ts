@@ -59,10 +59,34 @@ describe('GitHub client', () => {
   });
 
   it('BR-62: looks up a GitHub account by login', async () => {
-    const { client, fetchMock } = clientReturning(Response.json({ id: 77, login: 'Sam-Dev', name: 'Sam' }));
+    const { client, fetchMock } = clientReturning(
+      Response.json({ id: 77, login: 'Sam-Dev', name: 'Sam', avatar_url: 'https://avatars.githubusercontent.com/u/77?v=4', html_url: 'https://github.com/Sam-Dev' }),
+    );
 
-    expect(await client.fetchUser('sam-dev')).toEqual({ ok: true, value: { id: 77, login: 'Sam-Dev' } });
+    expect(await client.fetchUser('sam-dev')).toEqual({
+      ok: true,
+      value: { id: 77, login: 'Sam-Dev', name: 'Sam', avatarUrl: 'https://avatars.githubusercontent.com/u/77?v=4', profileUrl: 'https://github.com/Sam-Dev' },
+    });
     expect(fetchMock).toHaveBeenCalledWith('https://api.github.com/users/sam-dev', expect.objectContaining({ cache: 'no-store' }));
+  });
+
+  it('BR-62: shows an avatar only from GitHub’s avatar host, and no name when it is blank', async () => {
+    const { client } = clientReturning(Response.json({ id: 77, login: 'sam', name: ' ', avatar_url: 'https://evil.example/a.png', html_url: 'https://github.com/sam' }));
+
+    expect(await client.fetchUser('sam')).toMatchObject({ ok: true, value: { name: null, avatarUrl: null } });
+  });
+
+  it('BR-62: lists an organisation’s members page by page', async () => {
+    const member = (id: number) => ({ id, login: `m${String(id)}`, avatar_url: `https://avatars.githubusercontent.com/u/${String(id)}`, html_url: `https://github.com/m${String(id)}` });
+    const pages = [Array.from({ length: 100 }, (_, i) => member(i + 1)), [member(101)]];
+    const fetchMock = vi.fn(() => Promise.resolve(Response.json(pages.shift() ?? [])));
+    const client = createGitHubClient({ fetch: fetchMock, apiUrl: 'https://api.github.com', token: 'tok' });
+
+    const result = await client.listOrgMembers('acme');
+
+    expect(result.ok && result.value.length).toBe(101);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenLastCalledWith('https://api.github.com/orgs/acme/members?per_page=100&page=2', expect.objectContaining({ cache: 'no-store' }));
   });
 
   it('BR-62: an unknown login is not found', async () => {

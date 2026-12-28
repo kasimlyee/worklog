@@ -44,6 +44,7 @@ export function appMemberDeps(): MemberDeps {
     db: appDb(),
     github: createGitHubClient({ fetch, apiUrl: config.GITHUB_API_URL, token: config.GITHUB_PR_TOKEN }),
     ownerUserId: config.ALLOWED_GITHUB_USER_ID,
+    orgs: config.GITHUB_ALLOWED_ORGS,
   };
 }
 

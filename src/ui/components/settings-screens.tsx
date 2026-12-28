@@ -1,7 +1,8 @@
+import Image from 'next/image';
 import { AppLink as Link } from './app-link.tsx';
 import type { FormAction, PlainAction } from '#src/ui/view-models/forms.ts';
 import type { WorkloadVM } from '#src/ui/view-models/overview.ts';
-import type { GithubSettingsVM, MemberVM, PersonVM, PullRequestRowVM, SettingsVM } from '#src/ui/view-models/settings.ts';
+import type { GitHubAccountVM, GithubSettingsVM, InviteChoicesVM, MemberVM, PersonVM, PullRequestRowVM, SettingsVM } from '#src/ui/view-models/settings.ts';
 import { ActionButton } from './action-button.tsx';
 import { AreaReorder } from './area-reorder.tsx';
 import { ConfirmDialog } from './confirm-dialog.tsx';
@@ -322,22 +323,77 @@ export function PeopleScreen({
 }
 
 /** BR-62: who else can sign in. Only the owner sees this page. */
+/** BR-62: who a GitHub account is (avatar, name, login) and an Invite button when it can be invited. */
+function AccountRow({ account, invite }: { readonly account: GitHubAccountVM; readonly invite: FormAction }): React.JSX.Element {
+  return (
+    <li className="flex flex-wrap items-center gap-3 py-2">
+      {/* GitHub already serves small avatars: no image optimisation, so no extra host config. */}
+      {account.avatarUrl === null ? null : <Image src={account.avatarUrl} alt="" width={32} height={32} unoptimized className="rounded-full" />}
+      <div className="grow">
+        <div className="font-semibold">{account.name ?? account.login}</div>
+        <div className="text-sm text-muted">
+          <ExternalLink href={account.profileUrl}>@{account.login}</ExternalLink>
+        </div>
+      </div>
+      {account.standing === 'invitable' ? (
+        <ActionForm action={invite} submitLabel="Invite" label={`Invite ${account.login}`} layout="row">
+          <HiddenField name="githubLogin" value={account.login} />
+        </ActionForm>
+      ) : (
+        <span className="text-sm text-muted">{account.standing === 'owner' ? 'You (owner)' : 'Member'}</span>
+      )}
+    </li>
+  );
+}
+
 export function MembersScreen({
   members,
+  choices,
   invite,
   remove,
 }: {
   readonly members: readonly MemberVM[];
+  readonly choices: InviteChoicesVM;
   readonly invite: FormAction;
   readonly remove: PlainAction;
 }): React.JSX.Element {
+  const { organisation, lookup } = choices;
   return (
     <div>
       <PageHeader title="Members" description="People you invited. They sign in with GitHub and can do everything except settings and invites." />
-      <Section title="Invite">
-        <ActionForm action={invite} submitLabel="Invite" label="Invite a member" layout="row">
-          <TextField name="githubLogin" label="Their GitHub login" hideLabel required maxLength={39} placeholder="GitHub login" />
-        </ActionForm>
+      <Section title="Invite from your GitHub organisation">
+        {organisation.problem !== null ? (
+          <EmptyState>{organisation.problem}</EmptyState>
+        ) : organisation.accounts.length === 0 ? (
+          <EmptyState>Nobody in the organisation yet.</EmptyState>
+        ) : (
+          <ul aria-label="Organisation members" className="divide-y divide-line">
+            {organisation.accounts.map((account) => (
+              <AccountRow key={account.login} account={account} invite={invite} />
+            ))}
+          </ul>
+        )}
+      </Section>
+      <Section title="Invite someone else">
+        <form method="get" className={styles.toolbar} aria-label="Find a GitHub account">
+          <div>
+            <label htmlFor="find-login">Their GitHub login</label>
+            <input id="find-login" name="find" defaultValue={lookup.query} required maxLength={39} placeholder="GitHub login" />
+          </div>
+          <button type="submit" data-size="small">
+            Find
+          </button>
+        </form>
+        {lookup.problem === null ? null : (
+          <p role="alert" className="mt-2 text-sm font-semibold text-danger-fg">
+            {lookup.problem}
+          </p>
+        )}
+        {lookup.account === null ? null : (
+          <ul aria-label="Found account" className="mt-2">
+            <AccountRow account={lookup.account} invite={invite} />
+          </ul>
+        )}
       </Section>
       <Section title="Members">
         {members.length === 0 ? (

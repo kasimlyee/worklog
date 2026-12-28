@@ -31,4 +31,19 @@ export type PersonVM = { readonly id: string; readonly name: string; readonly gi
 /** BR-62 */
 export type MemberVM = { readonly id: string; readonly githubLogin: string; readonly invitedOn: string; readonly lastSignedIn: string | null };
 
+/** BR-62: a GitHub account shown before inviting. */
+export type GitHubAccountVM = {
+  readonly login: string;
+  readonly name: string | null;
+  readonly avatarUrl: string | null;
+  readonly profileUrl: string;
+  readonly standing: 'owner' | 'member' | 'invitable';
+};
+
+/** BR-62: the organisation's people, and a login looked up by hand. */
+export type InviteChoicesVM = {
+  readonly organisation: { readonly accounts: readonly GitHubAccountVM[]; readonly problem: string | null };
+  readonly lookup: { readonly query: string; readonly account: GitHubAccountVM | null; readonly problem: string | null };
+};
+
 export type PullRequestRowVM = PullRequestVM & { readonly owner: string };

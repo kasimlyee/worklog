@@ -27,6 +27,7 @@ describe('content security policy', () => {
       `connect-src 'self' https://${account}.r2.cloudflarestorage.com;`,
     );
     expect(contentSecurityPolicy('abc', { isDevelopment: false, isHttps: true })).toContain("connect-src 'self';");
+    expect(contentSecurityPolicy('abc', { isDevelopment: false, isHttps: true })).toContain("img-src 'self' data: blob: https://avatars.githubusercontent.com;");
     expect(contentSecurityPolicy('abc', { isDevelopment: false, isHttps: true, r2AccountId: 'evil.com x' })).toContain("connect-src 'self';");
   });
 });

@@ -625,9 +625,27 @@ describe('settings, people, pull requests', () => {
       { id: 'm1', githubLogin: 'Sam-Dev', invitedOn: '27 Dec 2026', lastSignedIn: '28 Dec 2026' },
       { id: 'm2', githubLogin: 'lee', invitedOn: '28 Dec 2026', lastSignedIn: null },
     ];
-    render(<MembersScreen members={members} invite={formAction} remove={plainAction} />);
+    const choices = {
+      organisation: {
+        accounts: [
+          { login: 'kasim', name: 'Kasim', avatarUrl: 'https://avatars.githubusercontent.com/u/1', profileUrl: 'https://github.com/kasim', standing: 'owner' as const },
+          { login: 'sam', name: 'Sam Okello', avatarUrl: null, profileUrl: 'https://github.com/sam', standing: 'invitable' as const },
+        ],
+        problem: null,
+      },
+      lookup: { query: 'lee', account: { login: 'lee', name: null, avatarUrl: null, profileUrl: 'https://github.com/lee', standing: 'member' as const }, problem: null },
+    };
+    render(<MembersScreen members={members} choices={choices} invite={formAction} remove={plainAction} />);
 
-    expect(screen.getByRole('button', { name: 'Invite' })).toBeDefined();
+    const organisation = screen.getByRole('list', { name: 'Organisation members' });
+    expect(within(organisation).getByText('Sam Okello')).toBeDefined();
+    expect(within(organisation).getByText('You (owner)')).toBeDefined();
+    expect(within(organisation).getAllByRole('button', { name: 'Invite' })).toHaveLength(1);
+    expect(within(screen.getByRole('form', { name: 'Invite sam' })).getByDisplayValue('sam')).toBeDefined();
+    const found = screen.getByRole('list', { name: 'Found account' });
+    expect(within(found).getByText('Member')).toBeDefined();
+    expect(within(found).getByRole('link', { name: /@lee/ }).getAttribute('href')).toBe('https://github.com/lee');
+    expect(screen.getByRole('form', { name: 'Find a GitHub account' }).getAttribute('method')).toBe('get');
     const lee = screen.getByRole('row', { name: /lee/ });
     expect(within(lee).getAllByRole('cell').slice(0, 3).map((cell) => cell.textContent)).toEqual(['lee', '28 Dec 2026', 'Not yet']);
     expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(2);
