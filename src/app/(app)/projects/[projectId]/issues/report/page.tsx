@@ -21,6 +21,7 @@ export default async function ReportIssuePage({ params }: PageProps<'/projects/[
       {form.available ? (
         <IssueReportForm
           repositories={form.repositories.map((name) => ({ value: name, label: name }))}
+          assignees={form.assignees.map((person) => ({ value: person.login, label: `${person.name} (${person.login})` }))}
           prepare={prepareUploadAction.bind(null, project.id)}
           report={reportIssueAction.bind(null, project.id)}
         />

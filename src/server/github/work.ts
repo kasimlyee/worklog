@@ -30,6 +30,11 @@ export type WorkClient = {
   readonly fetchProjectRepositories: (owner: string, number: number) => Promise<Result<readonly RepoName[], GitHubErrorCode>>;
   /** BR-61: a repository's current name (GitHub follows renames), or null when it is gone. */
   readonly fetchRepository: (owner: string, repo: string) => Promise<Result<RepoName | null, GitHubErrorCode>>;
+  /**
+   * BR-63: sets a date field (by name, e.g. "Target date") on a project item. False when the
+   * project has no date field of that name. The token needs Projects: write.
+   */
+  readonly setItemDate: (owner: string, number: number, itemId: string, fieldName: string, date: IsoDate) => Promise<Result<boolean, GitHubErrorCode>>;
 };
 
 type ClientOptions = {
@@ -184,6 +189,34 @@ const projectRepositoriesPage = z.object({
     .object({ projectV2: z.object({ repositories: z.object({ nodes: z.array(z.object({ name: z.string(), owner: login })) }) }).nullable() })
     .nullable(),
 });
+
+const projectFieldsQuery = `query($owner: String!, $number: Int!) {
+  organization(login: $owner) {
+    projectV2(number: $number) {
+      id
+      fields(first: 50) { nodes { ... on ProjectV2Field { id name dataType } } }
+    }
+  }
+}`;
+
+const projectFieldsPage = z.object({
+  organization: z
+    .object({
+      projectV2: z
+        .object({
+          id: z.string(),
+          fields: z.object({ nodes: z.array(z.object({ id: z.string().optional(), name: z.string().optional(), dataType: z.string().optional() }).nullable()) }),
+        })
+        .nullable(),
+    })
+    .nullable(),
+});
+
+const setDateMutation = `mutation($project: ID!, $item: ID!, $field: ID!, $date: Date!) {
+  updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: { date: $date } }) {
+    projectV2Item { id }
+  }
+}`;
 
 const repositoryQuery = `query($owner: String!, $repo: String!) {
   repository(owner: $owner, name: $repo) { name owner { login } }
@@ -384,6 +417,28 @@ export function createWorkClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 
         return err('not_found_or_no_access');
       }
       return ok(project.repositories.nodes.map((node) => ({ owner: node.owner.login, repo: node.name })));
+    },
+
+    setItemDate: async (owner, number, itemId, fieldName, date) => {
+      const answer = await graphql(projectFieldsQuery, { owner, number });
+      if (!answer.ok) {
+        return answer;
+      }
+      const parsed = projectFieldsPage.safeParse(answer.value);
+      if (!parsed.success) {
+        return err('invalid_response');
+      }
+      const project = parsed.data.organization?.projectV2;
+      if (project === null || project === undefined) {
+        return err('not_found_or_no_access');
+      }
+      const wanted = fieldName.trim().toLowerCase();
+      const field = project.fields.nodes.find((node) => node?.dataType === 'DATE' && node.name?.trim().toLowerCase() === wanted);
+      if (field?.id === undefined) {
+        return ok(false);
+      }
+      const updated = await graphql(setDateMutation, { project: project.id, item: itemId, field: field.id, date });
+      return updated.ok ? ok(true) : updated;
     },
 
     fetchRepository: async (owner, repo) => {

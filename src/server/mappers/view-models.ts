@@ -22,7 +22,7 @@ import type { IssueHistory } from '#src/server/services/issue-history.ts';
 import type { NoteFormValues, NoteVM } from '#src/ui/view-models/notes.ts';
 import type { PlanItemDetailVM, PlanItemVM, PlansVM } from '#src/ui/view-models/plans.ts';
 import type { ReleaseDetailVM, ReleaseVM } from '#src/ui/view-models/releases.ts';
-import type { AreaVM, GithubSettingsVM, MemberVM, PersonVM, PullRequestRowVM } from '#src/ui/view-models/settings.ts';
+import type { AreaVM, GithubSettingsVM, MemberVM, PersonVM, PullRequestRowVM, WaitingIssueVM } from '#src/ui/view-models/settings.ts';
 import type { GithubSettings, SyncCounts } from '#src/server/services/github-sync.ts';
 import { deadlineTag, issuePriorityTag, issueStatusTag, planStatusTag, prStateTag, releaseStatusTag } from './status.ts';
 
@@ -494,8 +494,13 @@ export function toGithubSettingsVM(settings: GithubSettings, timeZone: string): 
               .join(', '),
             error: run.error ?? '',
           },
-    waiting: (run?.waiting ?? []).map((item) => ({ url: item.url, title: item.title, missing: item.missing.join(' and ') })),
+    waiting: toWaitingVM(settings),
   };
+}
+
+/** BR-54: the open GitHub issues the last sync could not copy yet. */
+export function toWaitingVM(settings: Pick<GithubSettings, 'lastRun'>): readonly WaitingIssueVM[] {
+  return (settings.lastRun?.waiting ?? []).map((item) => ({ url: item.url, title: item.title, missing: item.missing.join(' and ') }));
 }
 
 /** BR-62 */

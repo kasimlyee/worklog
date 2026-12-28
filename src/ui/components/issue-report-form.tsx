@@ -64,10 +64,12 @@ function FileField({
 
 export function IssueReportForm({
   repositories,
+  assignees,
   prepare,
   report,
 }: {
   readonly repositories: readonly Option[];
+  readonly assignees: readonly Option[];
   readonly prepare: PrepareUpload;
   readonly report: FormAction;
 }): React.JSX.Element {
@@ -98,6 +100,13 @@ export function IssueReportForm({
       <SelectField name="repository" label="Repository" options={repositories} emptyLabel="Choose a repository" />
       <TextField name="title" label="Title" required maxLength={256} wide />
       <TextAreaField name="description" label="Description (optional)" maxLength={10000} />
+      <SelectField name="assignee" label="Assignee (optional)" options={assignees} emptyLabel="No one yet" />
+      <TextField
+        name="targetDate"
+        label="Target date (optional)"
+        type="date"
+        hint="With an assignee and a Target date, Worklog copies the issue at the next sync. Without them it waits under Not scheduled yet."
+      />
       <FileField inputRef={imageInput} kind="image" label="Image (optional)" accept="image/jpeg,image/png,image/webp,image/gif" hint="JPEG, PNG, WebP or GIF, up to 10 MB." />
       <FileField inputRef={videoInput} kind="video" label="Video (optional)" accept="video/mp4,video/quicktime,video/webm" hint="MP4, MOV or WebM, up to 100 MB." />
     </ActionForm>

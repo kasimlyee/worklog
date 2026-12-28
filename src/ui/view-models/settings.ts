@@ -20,8 +20,11 @@ export type GithubSettingsVM = {
     readonly summary: string;
     readonly error: string;
   } | null;
-  readonly waiting: readonly { readonly url: string; readonly title: string; readonly missing: string }[];
+  readonly waiting: readonly WaitingIssueVM[];
 };
+
+/** BR-54: an open GitHub issue not copied yet, and what it lacks. */
+export type WaitingIssueVM = { readonly url: string; readonly title: string; readonly missing: string };
 
 export type PersonVM = { readonly id: string; readonly name: string; readonly githubLogin: string; readonly isArchived: boolean };
 

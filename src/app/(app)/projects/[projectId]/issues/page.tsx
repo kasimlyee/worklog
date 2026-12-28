@@ -3,7 +3,8 @@ import { appDatabase, appToday } from '#src/server/app-context.ts';
 import { planIssueTodayAction } from '#src/server/actions/plans.ts';
 import { isWorkingDay } from '#src/server/domain/calendar.ts';
 import { requireSession } from '#src/server/auth/next-session.ts';
-import { arrangeIssues, toIssueVM } from '#src/server/mappers/view-models.ts';
+import { arrangeIssues, toIssueVM, toWaitingVM } from '#src/server/mappers/view-models.ts';
+import { getGithubSettings } from '#src/server/services/github-sync.ts';
 import { issuePriorities, listIssues } from '#src/server/services/issues.ts';
 import type { IssuePriority } from '#src/server/db/types.ts';
 import { IssuesScreen } from '#src/ui/components/issue-screens.tsx';
@@ -23,12 +24,14 @@ export default async function IssuesPage({ params, searchParams }: PageProps<'/p
   const priority = isPriority(requested) ? requested : null;
   const sortBy = param(query, 'sort') === 'priority' ? 'priority' : 'deadline';
   const issues = arrangeIssues(await listIssues(appDatabase(), project.id, appToday()), { priority, sortBy }).map(toIssueVM);
+  const github = await getGithubSettings(appDatabase(), project.id);
   return (
     <IssuesScreen
       projectId={project.id}
       open={issues.filter((issue) => issue.status !== 'resolved')}
       resolved={issues.filter((issue) => issue.status === 'resolved')}
       controls={{ priority: priority ?? '', sortBy }}
+      waiting={github === null ? [] : toWaitingVM(github)}
       {...(isWorkingDay(appToday()) ? { planToday: planIssueTodayAction.bind(null, project.id) } : {})}
     />
   );

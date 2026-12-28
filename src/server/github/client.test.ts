@@ -70,4 +70,28 @@ describe('GitHub client', () => {
 
     expect(await client.fetchUser('nobody-here')).toEqual({ ok: false, error: 'not_found_or_no_access' });
   });
+
+  it('BR-63: opens an issue with an assignee and returns who GitHub assigned', async () => {
+    const { client, fetchMock } = clientReturning(
+      Response.json({ id: 9001, number: 12, html_url: 'https://github.com/acme/app/issues/12', assignees: [{ login: 'sam-dev' }] }, { status: 201 }),
+    );
+
+    expect(await client.createIssue({ owner: 'acme', repo: 'app' }, { title: 'x', body: 'y', assignees: ['sam-dev'] })).toEqual({
+      ok: true, value: { id: 9001, number: 12, url: 'https://github.com/acme/app/issues/12', assignees: ['sam-dev'] },
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.github.com/repos/acme/app/issues',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ title: 'x', body: 'y', assignees: ['sam-dev'] }) }),
+    );
+  });
+
+  it('BR-63: adding an issue to a GitHub Project returns the item’s node id', async () => {
+    const { client, fetchMock } = clientReturning(Response.json({ id: 17, node_id: 'PVTI_item', content_type: 'Issue' }, { status: 201 }));
+
+    expect(await client.addIssueToProject('acme', 2, 9001)).toEqual({ ok: true, value: 'PVTI_item' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.github.com/orgs/acme/projectsV2/2/items',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ type: 'Issue', id: 9001 }) }),
+    );
+  });
 });

@@ -8,7 +8,8 @@ import type { GitHubClient } from '#src/server/github/client.ts';
 import type { WorkClient } from '#src/server/github/work.ts';
 import { insertIssueReport, isReportedMedia } from '#src/server/repositories/issue-reports.ts';
 import { selectMemberName } from '#src/server/repositories/members.ts';
-import { selectProject } from '#src/server/repositories/projects.ts';
+import { selectPeople, selectProject } from '#src/server/repositories/projects.ts';
+import { parseIsoDate, type IsoDate } from '#src/server/domain/calendar.ts';
 import { headObject, presignUrl, type R2Config } from '#src/server/storage/r2.ts';
 import { conflict, invalid, notFound, parseInput, type ServiceResult } from './errors.ts';
 import { isUuid } from './fields.ts';
@@ -38,8 +39,11 @@ export type IssueReportDeps = {
 const uploadMinutes = 15;
 const viewMinutes = 10;
 
+/** Someone the issue can be assigned to: a person with a GitHub login. */
+export type Assignee = { readonly login: string; readonly name: string };
+
 export type ReportForm =
-  | { readonly available: true; readonly repositories: readonly string[] }
+  | { readonly available: true; readonly repositories: readonly string[]; readonly assignees: readonly Assignee[] }
   | { readonly available: false; readonly reason: string };
 
 type LinkedProject = { readonly owner: string; readonly number: number };
@@ -67,8 +71,15 @@ export async function getReportForm(deps: IssueReportDeps, projectId: string): P
   if (!repositories.ok) {
     return { available: false, reason: gitHubMessage(repositories.error) };
   }
-  return { available: true, repositories: repositories.value.map(fullName).sort() };
+  return { available: true, repositories: repositories.value.map(fullName).sort(), assignees: await assignees(deps.db) };
 }
+
+async function assignees(db: Db): Promise<readonly Assignee[]> {
+  return (await selectPeople(db, false)).flatMap((person) => (person.githubLogin === null ? [] : [{ login: person.githubLogin, name: person.name }]));
+}
+
+/** The project field the sync reads as the deadline (BR-54). */
+const targetDateField = 'Target date';
 
 const uploadInput = z.object({
   kind: z.enum(['image', 'video']),
@@ -104,9 +115,15 @@ const reportInput = z.object({
   description: z.string().trim().max(10000, 'A description is at most 10,000 characters.').default(''),
   imageKey: z.string().trim().default(''),
   videoKey: z.string().trim().default(''),
+  assignee: z.string().trim().default(''),
+  targetDate: z.string().trim().default(''),
 });
 
-export type ReportedIssue = { readonly url: string; readonly onProject: boolean };
+/**
+ * `assigned` and `dated` are null when nothing was asked for, else whether GitHub took it.
+ * The sync copies the issue once it has both (BR-54).
+ */
+export type ReportedIssue = { readonly url: string; readonly onProject: boolean; readonly assigned: boolean | null; readonly dated: boolean | null };
 
 async function reporterName(deps: IssueReportDeps, githubUserId: string): Promise<string> {
   if (githubUserId === String(deps.ownerUserId)) {
@@ -125,6 +142,12 @@ async function uploadProblem(deps: IssueReportDeps, r2: R2Config, kind: MediaKin
     return `The ${kind} did not finish uploading. Attach it again.`;
   }
   return mediaProblem(kind, stored.contentType, stored.size);
+}
+
+/** Whether the item's Target date was set (false when the project has no such date field). */
+async function setTargetDate(deps: IssueReportDeps, project: LinkedProject, itemId: string, date: IsoDate): Promise<boolean> {
+  const result = await deps.work.setItemDate(project.owner, project.number, itemId, targetDateField, date);
+  return result.ok && result.value;
 }
 
 /** BR-63: opens the issue on GitHub and puts it on the project's GitHub Project. */
@@ -148,7 +171,15 @@ export async function reportIssue(
   if (!parsed.ok) {
     return parsed;
   }
-  const { repository, title, description, imageKey, videoKey } = parsed.value;
+  const { repository, title, description, imageKey, videoKey, assignee, targetDate } = parsed.value;
+  const login = assignee === '' ? null : (await assignees(deps.db)).find((person) => person.login.toLowerCase() === assignee.toLowerCase())?.login;
+  if (login === undefined) {
+    return invalid({ assignee: 'Choose someone from the list.' });
+  }
+  const date = targetDate === '' ? null : parseIsoDate(targetDate);
+  if (date === null && targetDate !== '') {
+    return invalid({ targetDate: 'Enter a date.' });
+  }
   const repositories = await deps.work.fetchProjectRepositories(project.owner, project.number);
   if (!repositories.ok) {
     return conflict(gitHubMessage(repositories.error));
@@ -169,13 +200,14 @@ export async function reportIssue(
   }
   const link = (key: string): string | null => (key === '' ? null : `${deps.appUrl}/media/${key}`);
   const body = issueReportBody({ description, imageUrl: link(imageKey), videoUrl: link(videoKey), reporter: await reporterName(deps, githubUserId) });
-  const created = await deps.github.createIssue(target, { title, body });
+  const created = await deps.github.createIssue(target, { title, body, ...(login === null ? {} : { assignees: [login] }) });
   if (!created.ok) {
     return conflict(created.error === 'forbidden' || created.error === 'not_found_or_no_access'
       ? 'Worklog’s GitHub token may not open issues in this repository (it needs Issues: read and write).'
       : gitHubMessage(created.error));
   }
   const added = await deps.github.addIssueToProject(project.owner, project.number, created.value.id);
+  const dated = date === null ? null : added.ok && (await setTargetDate(deps, project, added.value, date));
   await insertIssueReport(deps.db, {
     projectId,
     repository: fullName(target),
@@ -185,7 +217,8 @@ export async function reportIssue(
     videoKey: videoKey === '' ? null : videoKey,
     reportedBy: githubUserId,
   });
-  return ok({ url: created.value.url, onProject: added.ok });
+  const assigned = login === null ? null : created.value.assignees.some((name) => name.toLowerCase() === login.toLowerCase());
+  return ok({ url: created.value.url, onProject: added.ok, assigned, dated });
 }
 
 /** BR-63: a 10-minute download URL for a reported file, or null for any other key. */

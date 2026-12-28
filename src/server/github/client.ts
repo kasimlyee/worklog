@@ -17,7 +17,13 @@ export type PullRequestData = { readonly title: string; readonly state: PrState 
 
 export type GitHubUser = { readonly id: number; readonly login: string };
 
-export type CreatedIssue = { readonly id: number; readonly number: number; readonly url: string };
+export type CreatedIssue = {
+  readonly id: number;
+  readonly number: number;
+  readonly url: string;
+  /** Who GitHub actually assigned: it drops logins without access to the repository. */
+  readonly assignees: readonly string[];
+};
 
 export type GitHubClient = {
   readonly fetchPullRequest: (ref: PrRef) => Promise<Result<PullRequestData, GitHubErrorCode>>;
@@ -26,10 +32,13 @@ export type GitHubClient = {
   /** BR-63: opens an issue (the token needs Issues: write on the repository). */
   readonly createIssue: (
     repository: { readonly owner: string; readonly repo: string },
-    issue: { readonly title: string; readonly body: string },
+    issue: { readonly title: string; readonly body: string; readonly assignees?: readonly string[] },
   ) => Promise<Result<CreatedIssue, GitHubErrorCode>>;
-  /** BR-63: puts an issue on an organisation's GitHub Project (the token needs Projects: write). */
-  readonly addIssueToProject: (org: string, projectNumber: number, issueId: number) => Promise<Result<null, GitHubErrorCode>>;
+  /**
+   * BR-63: puts an issue on an organisation's GitHub Project (the token needs Projects: write).
+   * Returns the project item's node id, for setting its fields.
+   */
+  readonly addIssueToProject: (org: string, projectNumber: number, issueId: number) => Promise<Result<string, GitHubErrorCode>>;
 };
 
 type ClientOptions = {
@@ -47,7 +56,14 @@ const pullResponse = z.object({
   merged_at: z.string().nullable(),
 });
 
-const createdIssueResponse = z.object({ id: z.number().int().positive(), number: z.number().int().positive(), html_url: z.url() });
+const createdIssueResponse = z.object({
+  id: z.number().int().positive(),
+  number: z.number().int().positive(),
+  html_url: z.url(),
+  assignees: z.array(z.object({ login: z.string() })).default([]),
+});
+
+const projectItemResponse = z.object({ node_id: z.string().min(1) });
 
 const userResponse = z.object({ id: z.number().int().positive(), login: z.string().min(1).max(39) });
 
@@ -102,12 +118,18 @@ export function createGitHubClient({ fetch: fetchImpl, apiUrl, token, timeoutMs 
         return body;
       }
       const parsed = createdIssueResponse.safeParse(body.value);
-      return parsed.success ? ok({ id: parsed.data.id, number: parsed.data.number, url: parsed.data.html_url }) : err('invalid_response');
+      return parsed.success
+        ? ok({ id: parsed.data.id, number: parsed.data.number, url: parsed.data.html_url, assignees: parsed.data.assignees.map((user) => user.login) })
+        : err('invalid_response');
     },
 
     addIssueToProject: async (org, projectNumber, issueId) => {
       const body = await getJson(`/orgs/${encodeURIComponent(org)}/projectsV2/${String(projectNumber)}/items`, { type: 'Issue', id: issueId });
-      return body.ok ? ok(null) : body;
+      if (!body.ok) {
+        return body;
+      }
+      const parsed = projectItemResponse.safeParse(body.value);
+      return parsed.success ? ok(parsed.data.node_id) : err('invalid_response');
     },
 
     fetchUser: async (login) => {

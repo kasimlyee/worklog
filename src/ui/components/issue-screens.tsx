@@ -2,6 +2,7 @@ import { AppLink as Link } from './app-link.tsx';
 import type { Pickers } from '#src/ui/view-models/common.ts';
 import type { FormAction, PlainAction } from '#src/ui/view-models/forms.ts';
 import type { IssueDetailVM, IssueFormValues, IssueHistoryVM, IssueListControls, IssueVM } from '#src/ui/view-models/issues.ts';
+import type { WaitingIssueVM } from '#src/ui/view-models/settings.ts';
 import { IssueHistory } from './issue-history.tsx';
 import { projectHref, reportIssueHref } from '#src/ui/routes.ts';
 import { ActionButton } from './action-button.tsx';
@@ -60,11 +61,14 @@ export function IssuesScreen({
   resolved,
   controls = { priority: '', sortBy: 'deadline' },
   planToday,
+  waiting = [],
 }: {
   readonly projectId: string;
   readonly open: readonly IssueVM[];
   readonly resolved: readonly IssueVM[];
   readonly controls?: IssueListControls;
+  /** BR-54: open GitHub issues the sync has not copied yet. */
+  readonly waiting?: readonly WaitingIssueVM[];
   /** BR-38: absent at the weekend. */
   readonly planToday?: PlainAction;
 }): React.JSX.Element {
@@ -83,6 +87,18 @@ export function IssuesScreen({
       <Section title="Open">
         <IssueTable issues={open} projectId={projectId} caption="Open issues by deadline" {...(planToday === undefined ? {} : { planToday })} />
       </Section>
+      {waiting.length === 0 ? null : (
+        <Section title={`Not scheduled yet (${String(waiting.length)})`}>
+          <p className="mb-2 text-sm text-muted">Open on GitHub. Worklog copies each one once it has an assignee and a Target date or Week, set on GitHub.</p>
+          <ul className="space-y-1 text-sm">
+            {waiting.map((item) => (
+              <li key={item.url}>
+                <ExternalLink href={item.url}>{item.title}</ExternalLink> <span className="text-muted">needs {item.missing}</span>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       <Section title="Resolved">
         <IssueTable issues={resolved} projectId={projectId} caption="Resolved issues" />
       </Section>

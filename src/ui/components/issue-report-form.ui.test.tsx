@@ -5,6 +5,7 @@ import type { FormAction, PrepareUpload } from '#src/ui/view-models/forms.ts';
 import { IssueReportForm } from './issue-report-form.tsx';
 
 const repositories = [{ value: 'acme/app', label: 'acme/app' }];
+const assignees = [{ value: 'sam-dev', label: 'Sam (sam-dev)' }];
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -20,10 +21,12 @@ describe('report an issue form (BR-63)', () => {
       sent.push(formData);
       return Promise.resolve({ status: 'success', message: 'Opened on GitHub' });
     };
-    render(<IssueReportForm repositories={repositories} prepare={prepare} report={report} />);
+    render(<IssueReportForm repositories={repositories} assignees={assignees} prepare={prepare} report={report} />);
 
     await userEvent.selectOptions(screen.getByLabelText('Repository'), 'acme/app');
     await userEvent.type(screen.getByLabelText('Title'), 'Save fails');
+    await userEvent.selectOptions(screen.getByLabelText('Assignee (optional)'), 'sam-dev');
+    await userEvent.type(screen.getByLabelText('Target date (optional)'), '2026-12-31');
     await userEvent.upload(screen.getByLabelText('Image (optional)'), new File(['png'], 'shot.png', { type: 'image/png' }));
     await userEvent.click(screen.getByRole('button', { name: 'Report on GitHub' }));
 
@@ -35,12 +38,14 @@ describe('report an issue form (BR-63)', () => {
     expect(sent[0]?.get('imageKey')).toBe('reports/2026-12/k.png');
     expect(sent[0]?.get('imageFile')).toBeNull();
     expect(sent[0]?.get('title')).toBe('Save fails');
+    expect(sent[0]?.get('assignee')).toBe('sam-dev');
+    expect(sent[0]?.get('targetDate')).toBe('2026-12-31');
   });
 
   it('BR-63: a refused file is shown on its field and nothing is reported', async () => {
     const prepare = vi.fn<PrepareUpload>(() => Promise.resolve({ ok: false, message: 'The video is larger than 100 MB.' }));
     const report = vi.fn<FormAction>(() => Promise.resolve({ status: 'idle' }));
-    render(<IssueReportForm repositories={repositories} prepare={prepare} report={report} />);
+    render(<IssueReportForm repositories={repositories} assignees={assignees} prepare={prepare} report={report} />);
 
     await userEvent.type(screen.getByLabelText('Title'), 'Crash');
     await userEvent.upload(screen.getByLabelText('Video (optional)'), new File(['mp4'], 'clip.mp4', { type: 'video/mp4' }));

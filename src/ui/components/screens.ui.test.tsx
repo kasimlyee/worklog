@@ -375,6 +375,17 @@ describe('issues', () => {
     render(<IssuesScreen projectId={f.projectId} open={[]} resolved={[]} />);
 
     expect(screen.getAllByText('No issues.')).toHaveLength(2);
+    expect(screen.queryByRole('heading', { name: /Not scheduled yet/ })).toBeNull();
+  });
+
+  it('BR-54: lists open GitHub issues not copied yet, with what each lacks', () => {
+    const waiting = [{ url: 'https://github.com/acme/app/issues/7', title: 'Camera zoom', missing: 'an assignee and a Target date or Week' }];
+    render(<IssuesScreen projectId={f.projectId} open={[]} resolved={[]} waiting={waiting} />);
+
+    expect(screen.getByRole('heading', { name: 'Not scheduled yet (1)' })).toBeDefined();
+    expect(screen.getByRole('link', { name: /Camera zoom/ }).getAttribute('href')).toBe('https://github.com/acme/app/issues/7');
+    expect(screen.getByText('needs an assignee and a Target date or Week')).toBeDefined();
+    expectHeadingOrder();
   });
 
   it('BR-27: the issue form has the required fields', () => {

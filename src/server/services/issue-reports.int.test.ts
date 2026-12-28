@@ -11,19 +11,30 @@ const r2 = { accountId: 'a'.repeat(32), accessKeyId: 'key', secretAccessKey: 'se
 const owner = 42;
 const ids = ['11111111-2222-4333-8444-555555555555', '66666666-7777-4888-8999-000000000000'];
 
-function fakes(overrides: { readonly stored?: Readonly<Record<string, { size: number; type: string }>>; readonly addFails?: boolean; readonly createFails?: boolean } = {}) {
-  const created: { repo: string; title: string; body: string }[] = [];
+type Overrides = {
+  readonly stored?: Readonly<Record<string, { size: number; type: string }>>;
+  readonly addFails?: boolean;
+  readonly createFails?: boolean;
+  /** Logins GitHub drops (no access to the repository). */
+  readonly dropped?: readonly string[];
+  readonly noDateField?: boolean;
+};
+
+function fakes(overrides: Overrides = {}) {
+  const created: { repo: string; title: string; body: string; assignees?: readonly string[] }[] = [];
   const added: { org: string; number: number; issueId: number }[] = [];
+  const dated: { item: string; field: string; date: string }[] = [];
   const github: GitHubClient = {
     fetchPullRequest: () => Promise.resolve(err('not_found_or_no_access')),
     fetchUser: () => Promise.resolve(err('not_found_or_no_access')),
     createIssue: (repository, issue) => {
       created.push({ repo: `${repository.owner}/${repository.repo}`, ...issue });
-      return Promise.resolve(overrides.createFails === true ? err('forbidden') : ok({ id: 9001, number: 12, url: 'https://github.com/acme/app/issues/12' }));
+      const assignees = (issue.assignees ?? []).filter((login) => !(overrides.dropped ?? []).includes(login));
+      return Promise.resolve(overrides.createFails === true ? err('forbidden') : ok({ id: 9001, number: 12, url: 'https://github.com/acme/app/issues/12', assignees }));
     },
     addIssueToProject: (org, number, issueId) => {
       added.push({ org, number, issueId });
-      return Promise.resolve(overrides.addFails === true ? err('forbidden') : ok(null));
+      return Promise.resolve(overrides.addFails === true ? err('forbidden') : ok('PVTI_item'));
     },
   };
   const work: WorkClient = {
@@ -32,6 +43,10 @@ function fakes(overrides: { readonly stored?: Readonly<Record<string, { size: nu
     fetchReleases: () => Promise.resolve(ok([])),
     fetchRepository: () => Promise.resolve(ok(null)),
     fetchProjectRepositories: () => Promise.resolve(ok([{ owner: 'acme', repo: 'app' }, { owner: 'acme', repo: 'api' }])),
+    setItemDate: (_owner, _number, item, field, date) => {
+      dated.push({ item, field, date });
+      return Promise.resolve(ok(overrides.noDateField !== true));
+    },
   };
   const stored = overrides.stored ?? {};
   const fetchImpl = vi.fn((input: string | URL | Request) => {
@@ -44,7 +59,7 @@ function fakes(overrides: { readonly stored?: Readonly<Record<string, { size: nu
     db: testDb(), github, work, r2, appUrl: 'https://worklog.example.com', ownerUserId: owner, ownerName: 'Kasim',
     fetch: fetchImpl, now: () => new Date('2026-12-28T10:00:00Z'), newId: () => ids[next++ % ids.length] ?? '',
   };
-  return { deps, created, added };
+  return { deps, created, added, dated };
 }
 
 const linked = async () => (await aProject(testDb(), { githubOwner: 'acme', githubProjectNumber: 2, githubSince: '2026-12-18' })).id;
@@ -57,7 +72,10 @@ describe('reporting an issue', () => {
     const projectId = await linked();
     const unlinked = (await aProject(testDb())).id;
 
-    expect(await getReportForm(deps, projectId)).toEqual({ available: true, repositories: ['acme/api', 'acme/app'] });
+    await aPerson(testDb(), { name: 'Sam', githubLogin: 'sam-dev' });
+    await aPerson(testDb(), { name: 'No login' });
+
+    expect(await getReportForm(deps, projectId)).toEqual({ available: true, repositories: ['acme/api', 'acme/app'], assignees: [{ login: 'sam-dev', name: 'Sam' }] });
     expect(await getReportForm(deps, unlinked)).toMatchObject({ available: false });
     expect(await getReportForm({ ...deps, r2: null }, projectId)).toMatchObject({ available: false });
   });
@@ -81,7 +99,7 @@ describe('reporting an issue', () => {
 
     const result = await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: ' Save fails ', description: 'Tap save twice.', imageKey, videoKey });
 
-    expect(result).toEqual({ ok: true, value: { url: 'https://github.com/acme/app/issues/12', onProject: true } });
+    expect(result).toEqual({ ok: true, value: { url: 'https://github.com/acme/app/issues/12', onProject: true, assigned: null, dated: null } });
     expect(created).toEqual([{
       repo: 'acme/app',
       title: 'Save fails',
@@ -104,7 +122,40 @@ describe('reporting an issue', () => {
     expect(created).toEqual([{ repo: 'acme/api', title: 'Typo', body: '_Reported by Kasim via Worklog. Files open for signed-in Worklog users._' }]);
   });
 
+  it('BR-63: assigns the issue and sets its Target date, so the sync can copy it', async () => {
+    const { deps, created, dated } = fakes();
+    const projectId = await linked();
+    await aPerson(testDb(), { name: 'Sam', githubLogin: 'sam-dev' });
+
+    const result = await reportIssue(deps, projectId, String(owner), { repository: 'acme/app', title: 'x', assignee: 'Sam-Dev', targetDate: '2026-12-31' });
+
+    expect(result).toMatchObject({ ok: true, value: { assigned: true, dated: true } });
+    expect(created[0]?.assignees).toEqual(['sam-dev']);
+    expect(dated).toEqual([{ item: 'PVTI_item', field: 'Target date', date: '2026-12-31' }]);
+  });
+
+  it('BR-63: says when GitHub dropped the assignee or the project has no Target date', async () => {
+    const { deps } = fakes({ dropped: ['sam-dev'], noDateField: true });
+    const projectId = await linked();
+    await aPerson(testDb(), { name: 'Sam', githubLogin: 'sam-dev' });
+
+    expect(await reportIssue(deps, projectId, String(owner), { repository: 'acme/app', title: 'x', assignee: 'sam-dev', targetDate: '2026-12-31' })).toMatchObject({
+      ok: true, value: { assigned: false, dated: false },
+    });
+  });
+
+  it('BR-63: no Target date is set when the issue could not join the GitHub Project', async () => {
+    const { deps, dated } = fakes({ addFails: true });
+
+    expect(await reportIssue(deps, await linked(), String(owner), { repository: 'acme/app', title: 'x', targetDate: '2026-12-31' })).toMatchObject({
+      ok: true, value: { onProject: false, dated: false },
+    });
+    expect(dated).toEqual([]);
+  });
+
   it.each([
+    ['an assignee who is not a person with a GitHub login', { repository: 'acme/app', title: 'x', assignee: 'stranger' }, { assignee: 'Choose someone from the list.' }],
+    ['a Target date that is not a date', { repository: 'acme/app', title: 'x', targetDate: '2026-02-30' }, { targetDate: 'Enter a date.' }],
     ['a repository not on the GitHub Project', { repository: 'acme/other', title: 'x' }, { repository: 'Choose one of the project’s repositories.' }],
     ['a file that never arrived', { repository: 'acme/app', title: 'x', imageKey }, { image: 'The image did not finish uploading. Attach it again.' }],
     ['a key the server did not give', { repository: 'acme/app', title: 'x', imageKey: 'other/thing.png' }, { image: 'Attach the image again.' }],
