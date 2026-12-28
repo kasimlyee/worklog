@@ -15,6 +15,7 @@ import { PageHeader, Section } from './page-header.tsx';
 import { PersonList } from './person-list.tsx';
 import { DeadlineLabel, StatusTag } from './status-tag.tsx';
 import { lists as styles } from './lists.ts';
+import { WaitingAlsoPart } from './waiting-also-part.tsx';
 
 /** Product spec §6: issues with assignees, deadline state and a link out. */
 const priorityOptions = [
@@ -101,7 +102,7 @@ export function IssuesScreen({
             {schedule === undefined ? ', set on GitHub.' : ': set them here and Save writes them to GitHub.'}
           </p>
           {/* One row per issue; on wide screens the owner's fields line up as columns. */}
-          <div className="text-sm" role="list" aria-label="Issues not scheduled yet">
+          <div className="text-sm [&_button]:min-h-8 [&_button]:py-1 [&_input]:min-h-8 [&_input]:px-2 [&_input]:py-1 [&_select]:min-h-8 [&_select]:px-2 [&_select]:py-1" role="list" aria-label="Issues not scheduled yet">
             {schedule === undefined ? null : (
               <div aria-hidden="true" className={`hidden gap-2 border-b border-line pb-1 text-xs font-semibold uppercase text-muted xl:grid ${waitingColumns}`}>
                 <span>Issue</span>
@@ -114,7 +115,7 @@ export function IssuesScreen({
               </div>
             )}
             {waiting.map((item) => (
-              <div key={item.url} role="listitem" className={`grid items-start gap-2 border-b border-line py-2 ${schedule === undefined ? '' : waitingColumns}`}>
+              <div key={item.url} role="listitem" className={`grid items-start gap-x-2 gap-y-1 border-b border-line py-1.5 ${schedule === undefined ? '' : waitingColumns}`}>
                 <div className={schedule === undefined ? 'min-w-0' : 'min-w-0 md:col-span-full xl:col-span-1'}>
                   <ExternalLink href={item.url}>{item.title}</ExternalLink>
                   <div className="text-xs text-muted">needs {item.missing}</div>
@@ -132,16 +133,10 @@ export function IssuesScreen({
                     <SelectField name="assignee" label="Assignee" hideLabel="wide" options={schedule.assignees} emptyLabel="Keep" />
                     <TextField name="targetDate" label="Target date" hideLabel="wide" type="date" />
                     <SelectField name="priority" label="Priority" hideLabel="wide" options={priorityOptions} emptyLabel="Keep" />
-                    <div className="grid content-start gap-1">
-                      <SelectField
-                        name="alsoRepository"
-                        label="Also open in"
-                        hideLabel="wide"
-                        options={repositoryOptions(schedule.repositories, null).filter((option) => option.value !== item.repository)}
-                        emptyLabel="Nowhere else"
-                      />
-                      <SelectField name="alsoAssignee" label="Assignee there" hideLabel="wide" options={schedule.assignees} emptyLabel="No one there" />
-                    </div>
+                    <WaitingAlsoPart
+                      repositories={repositoryOptions(schedule.repositories, null).filter((option) => option.value !== item.repository)}
+                      assignees={schedule.assignees}
+                    />
                   </ActionForm>
                 )}
               </div>

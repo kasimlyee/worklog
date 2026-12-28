@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { EntryVM } from '#src/ui/view-models/entries.ts';
 import * as f from '#src/ui/fixtures/fixtures.ts';
@@ -414,6 +414,8 @@ describe('issues', () => {
     expect([...repository.options].map((option) => option.value)).toEqual(['acme/api', 'acme/app']);
     const also = within(form).getByLabelText<HTMLSelectElement>('Also open in');
     expect([...also.options].map((option) => option.value)).toEqual(['', 'acme/api']);
+    expect(within(form).queryByLabelText('Assignee there')).toBeNull();
+    fireEvent.change(also, { target: { value: 'acme/api' } });
     expect(within(form).getByLabelText('Assignee there')).toBeDefined();
   });
 
