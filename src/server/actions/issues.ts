@@ -3,22 +3,9 @@
 import { redirect } from 'next/navigation';
 import { appDatabase } from '#src/server/app-context.ts';
 import { requireSession } from '#src/server/auth/next-session.ts';
-import { createIssue, deleteIssue, setIssueStatus, updateIssue } from '#src/server/services/issues.ts';
+import { deleteIssue, setIssueStatus, updateIssue } from '#src/server/services/issues.ts';
 import type { FormState } from '#src/ui/view-models/forms.ts';
-import { field, formObject, projectExists, projectGone, revalidateProject, toFormState } from './support.ts';
-
-export async function createIssueAction(projectId: string, _previous: FormState, formData: FormData): Promise<FormState> {
-  await requireSession();
-  if (!(await projectExists(projectId))) {
-    return projectGone;
-  }
-  const result = await createIssue(appDatabase(), projectId, formObject(formData, ['personIds']));
-  if (!result.ok) {
-    return toFormState(result, formData, null);
-  }
-  revalidateProject(projectId);
-  redirect(`/projects/${projectId}/issues/${result.value.id}`);
-}
+import { field, formObject, revalidateProject, toFormState } from './support.ts';
 
 export async function updateIssueAction(projectId: string, issueId: string, _previous: FormState, formData: FormData): Promise<FormState> {
   await requireSession();

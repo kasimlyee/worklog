@@ -3,7 +3,7 @@ import type { Pickers } from '#src/ui/view-models/common.ts';
 import type { FormAction, PlainAction } from '#src/ui/view-models/forms.ts';
 import type { IssueDetailVM, IssueFormValues, IssueHistoryVM, IssueListControls, IssueVM } from '#src/ui/view-models/issues.ts';
 import { IssueHistory } from './issue-history.tsx';
-import { newItemHref, projectHref, reportIssueHref } from '#src/ui/routes.ts';
+import { projectHref, reportIssueHref } from '#src/ui/routes.ts';
 import { ActionButton } from './action-button.tsx';
 import { ConfirmDialog } from './confirm-dialog.tsx';
 import { OpenQuickLog } from './entry-form.tsx';
@@ -74,14 +74,9 @@ export function IssuesScreen({
         title="Issues"
         description="Reminders for problems tracked elsewhere: who has it, and by when."
         actions={
-          <>
-            <Link className="button" href={reportIssueHref(projectId)}>
-              Report on GitHub
-            </Link>
-            <Link className="button" data-variant="primary" href={newItemHref(projectId, 'issues')}>
-              New issue
-            </Link>
-          </>
+          <Link className="button" data-variant="primary" href={reportIssueHref(projectId)}>
+            Report on GitHub
+          </Link>
         }
       />
       <IssueControls projectId={projectId} controls={controls} />
@@ -121,30 +116,6 @@ function IssueFields({ pickers, values }: { readonly pickers: Pickers; readonly 
       <SelectField name="areaId" label="Area" options={pickers.areas} defaultValue={values.areaId} emptyLabel="General (no area)" />
       <CheckboxGroupField name="personIds" legend="Assignees" options={pickers.people} defaultValues={values.personIds} />
     </>
-  );
-}
-
-export function NewIssueScreen({
-  projectId,
-  pickers,
-  create,
-  today,
-}: {
-  readonly projectId: string;
-  readonly pickers: Pickers;
-  readonly create: FormAction;
-  readonly today: string;
-}): React.JSX.Element {
-  const blank: IssueFormValues = { title: '', description: '', priority: 'medium', externalUrl: '', areaId: '', personIds: [], assignedOn: today, deadline: today };
-  return (
-    <div>
-      <PageHeader title="New issue" actions={<Link href={projectHref(projectId, 'issues')}>Back to issues</Link>} />
-      <Section title="Issue">
-        <ActionForm action={create} submitLabel="Create issue" label="New issue">
-          <IssueFields pickers={pickers} values={blank} />
-        </ActionForm>
-      </Section>
-    </div>
   );
 }
 

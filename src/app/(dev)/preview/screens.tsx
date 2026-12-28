@@ -1,7 +1,7 @@
 import * as f from '#src/ui/fixtures/fixtures.ts';
 import { DashboardScreen } from '#src/ui/components/dashboard-screen.tsx';
 import { QuickLog } from '#src/ui/components/entry-form.tsx';
-import { IssueScreen, IssuesScreen, NewIssueScreen } from '#src/ui/components/issue-screens.tsx';
+import { IssueScreen, IssuesScreen } from '#src/ui/components/issue-screens.tsx';
 import { EntryEditScreen, LogScreen } from '#src/ui/components/log-screen.tsx';
 import { NoteEditScreen, NoteScreen, NotesScreen } from '#src/ui/components/note-screens.tsx';
 import { PlanItemScreen } from '#src/ui/components/plan-item-screen.tsx';
@@ -41,7 +41,6 @@ export const screens: Readonly<Record<string, Preview>> = {
   'log-empty': { element: <LogScreen projectId={id} vm={f.emptyLog} pickers={f.emptyPickers} /> },
   'entry-edit': { element: <EntryEditScreen projectId={id} entryId="e1" values={f.entryValues} pickers={f.pickers} update={form} remove={plain} /> },
   issues: { element: <IssuesScreen projectId={id} open={f.issues.slice(0, 2)} resolved={f.issues.slice(2)} /> },
-  'issue-new': { element: <NewIssueScreen projectId={id} pickers={f.pickers} create={form} today={f.today} /> },
   issue: {
     element: <IssueScreen projectId={id} issue={f.issueDetail} history={f.openIssueHistory} pickers={f.pickers} update={form} setStatus={plain} remove={plain} />,
   },

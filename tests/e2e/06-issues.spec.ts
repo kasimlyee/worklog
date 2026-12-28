@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
+import { anIssue } from '#tests/fixtures/builders.ts';
 import { addDays, appToday, nextWorkingDay, previousWorkingDay } from './support/dates.ts';
-import { expect, test } from './support/fixtures.ts';
+import { e2eDb, expect, test } from './support/fixtures.ts';
 import { seedProject } from './support/seed.ts';
 
 /* Journey 6: due soon is yellow; resolving late is red "late", on time is green. BR-44: resolving is logging the fix. */
@@ -23,15 +24,10 @@ async function logTheFix(page: Page, title: string): Promise<void> {
   await page.reload();
 }
 
+/** Issues arrive from GitHub (BR-63 reports, then the sync): seed one and open it. */
 async function createIssue(page: Page, projectId: string, title: string, assignedOn: string, deadline: string): Promise<void> {
-  await page.goto(`/projects/${projectId}/issues/new`);
-  const form = page.getByRole('form', { name: 'New issue' });
-  await form.getByLabel('Short title').fill(title);
-  await form.getByLabel('Link', { exact: true }).fill('https://jira.example.com/browse/APP-1');
-  await form.getByLabel('Assigned').fill(assignedOn);
-  await form.getByLabel('Deadline').fill(deadline);
-  await form.getByLabel('Grace').check();
-  await form.getByRole('button', { name: 'Create issue' }).click();
+  const issue = await anIssue(e2eDb(), projectId, { title, externalUrl: 'https://github.com/acme/app/issues/1', assignedOn, deadline });
+  await page.goto(`/projects/${projectId}/issues/${issue.id}`);
   await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
 }
 
@@ -87,17 +83,4 @@ test('BR-44: closing an issue from the log needs only the tick; the fix is optio
   await expect(form.getByRole('status')).toHaveText('Work logged.');
   await page.reload();
   await expect(page.locator('[data-tone="success"]').filter({ hasText: 'Resolved on time' }).first()).toBeVisible();
-});
-
-test('BR-28: a deadline before the assigned date is refused', async ({ signedIn: page }) => {
-  const { projectId } = await seedProject();
-  await page.goto(`/projects/${projectId}/issues/new`);
-  const form = page.getByRole('form', { name: 'New issue' });
-  await form.getByLabel('Short title').fill('Backwards');
-  await form.getByLabel('Assigned').fill('2026-11-10');
-  await form.getByLabel('Deadline').fill('2026-11-09');
-  await form.getByLabel('Grace').check();
-  await form.getByRole('button', { name: 'Create issue' }).click();
-
-  await expect(form.getByRole('alert')).toContainText('The deadline must be on or after the assigned date.');
 });

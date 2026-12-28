@@ -5,7 +5,7 @@ import * as f from '#src/ui/fixtures/fixtures.ts';
 import type { FormAction, PlainAction } from '#src/ui/view-models/forms.ts';
 import { DashboardScreen } from './dashboard-screen.tsx';
 import { EntryEditScreen, LogScreen } from './log-screen.tsx';
-import { IssueScreen, IssuesScreen, NewIssueScreen } from './issue-screens.tsx';
+import { IssueScreen, IssuesScreen } from './issue-screens.tsx';
 import { NewReleaseScreen, ReleaseScreen, ReleasesScreen } from './release-screens.tsx';
 import { NoteEditScreen, NoteScreen, NotesScreen } from './note-screens.tsx';
 import { PlanItemScreen } from './plan-item-screen.tsx';
@@ -362,11 +362,12 @@ describe('issues', () => {
     expect(screen.getByRole('link', { name: 'Clear' })).toBeDefined();
   });
 
-  it('BR-37: the issue form offers the four priorities, medium for a new issue', () => {
-    render(<NewIssueScreen projectId={f.projectId} pickers={f.pickers} create={formAction} today={f.today} />);
+  it('BR-37: the issue form offers the four priorities', () => {
+    render(
+      <IssueScreen projectId={f.projectId} issue={f.issueDetail} history={f.openIssueHistory} pickers={f.pickers} update={formAction} setStatus={plainAction} remove={plainAction} />,
+    );
 
     const select = screen.getByLabelText<HTMLSelectElement>('Priority');
-    expect(select.value).toBe('medium');
     expect([...select.options].map((o) => o.text)).toEqual(['Urgent', 'High', 'Medium', 'Low']);
   });
 
@@ -376,11 +377,13 @@ describe('issues', () => {
     expect(screen.getAllByText('No issues.')).toHaveLength(2);
   });
 
-  it('BR-27: the new issue form has the required fields, dated today', () => {
-    render(<NewIssueScreen projectId={f.projectId} pickers={f.pickers} create={formAction} today={f.today} />);
+  it('BR-27: the issue form has the required fields', () => {
+    render(
+      <IssueScreen projectId={f.projectId} issue={f.issueDetail} history={f.openIssueHistory} pickers={f.pickers} update={formAction} setStatus={plainAction} remove={plainAction} />,
+    );
 
-    expect(screen.getByLabelText<HTMLInputElement>('Assigned').value).toBe(f.today);
-    expect(screen.getByLabelText<HTMLInputElement>('Deadline').value).toBe(f.today);
+    expect(screen.getByLabelText<HTMLInputElement>('Assigned')).toBeDefined();
+    expect(screen.getByLabelText<HTMLInputElement>('Deadline')).toBeDefined();
     expect(screen.getByRole('group', { name: 'Assignees' })).toBeDefined();
     expectHeadingOrder();
   });

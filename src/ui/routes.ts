@@ -23,7 +23,7 @@ export function reportIssueHref(projectId: string): Route {
   return `${projectHref(projectId, 'issues')}/report`;
 }
 
-export function newItemHref(projectId: string, section: 'issues' | 'releases' | 'notes'): Route {
+export function newItemHref(projectId: string, section: 'releases' | 'notes'): Route {
   return `${projectHref(projectId)}/${section}/new`;
 }
 
