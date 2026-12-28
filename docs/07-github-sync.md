@@ -49,10 +49,27 @@ GitHub Project: unlink the old project (empty the three link fields), run
 `removeGithubCopies` on it (BR-57; it refuses if the project holds anything written here),
 link the new project, and sync. The new project copies the work again from `githubSince`.
 
+## Reporting an issue (BR-63)
+
+*Issues → Report on GitHub* opens an issue in one of the GitHub Project's repositories and adds it to the GitHub Project. This is the one thing Worklog writes to GitHub. Images and videos are uploaded by the browser to a private Cloudflare R2 bucket with presigned URLs (15 minutes to upload, 10 minutes to view) and linked in the issue as `{APP_URL}/media/…`, which needs a Worklog sign-in.
+
+Setting it up:
+
+1. Create a private R2 bucket (no public access, no custom domain: presigned URLs only work on the S3 endpoint).
+2. Add a CORS policy so the site can upload:
+   ```json
+   [{ "AllowedOrigins": ["https://<your-site>.netlify.app"], "AllowedMethods": ["PUT"], "AllowedHeaders": ["Content-Type"], "MaxAgeSeconds": 3600 }]
+   ```
+3. Create an R2 API token with **Object Read & Write** on that bucket only, and set `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (secret) and `R2_BUCKET`.
+4. Give `GITHUB_PR_TOKEN` repository **Issues: read and write** and organisation **Projects: read and write**.
+
+Files uploaded for a report that was never sent stay in the bucket; an R2 lifecycle rule on the `reports/` prefix can delete them.
+
 ## Configuration
 
 | Variable | Purpose |
 |---|---|
 | `GITHUB_PR_TOKEN` | The read-only fine-grained token. For the sync it also needs, on the organisation: **Projects: read**; on the repositories: **Issues: read**, **Pull requests: read**, **Metadata: read**. |
 | `GITHUB_ALLOWED_ORGS` | Organisations a project may follow (BR-22). |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | BR-63: the private bucket for reported issues' files. All four or none; without them the report form explains it is not set up. |
 | `GITHUB_SYNC_SECRET` | At least 32 characters, shared by the scheduled function and the route. Without it the route answers 404 and only Sync now works. |

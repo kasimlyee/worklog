@@ -64,6 +64,7 @@ function fakeWork(
   lookups: string[] = [],
 ): WorkClient {
   return {
+    fetchProjectRepositories: () => Promise.resolve(ok([{ owner: 'acme', repo: 'app' }])),
     fetchRepository: (owner: string, repo: string) => {
       lookups.push(`${owner}/${repo}`);
       return Promise.resolve(ok(renamed[`${owner}/${repo}`.toLowerCase()] ?? { owner, repo }));

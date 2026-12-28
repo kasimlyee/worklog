@@ -50,6 +50,13 @@ describe('parseEnv', () => {
     expect(errorsFor({ ALLOWED_GITHUB_USER_ID: 'kasim' })[0]).toContain('ALLOWED_GITHUB_USER_ID');
   });
 
+  it('BR-63: takes all four R2 settings or none', () => {
+    const r2 = { R2_ACCOUNT_ID: 'a'.repeat(32), R2_ACCESS_KEY_ID: 'key', R2_SECRET_ACCESS_KEY: 'secret', R2_BUCKET: 'worklog-media' };
+    expect(errorsFor(r2)).toEqual([]);
+    expect(errorsFor({ ...r2, R2_SECRET_ACCESS_KEY: undefined })).toEqual(['R2_BUCKET: set all four R2_ variables, or none']);
+    expect(errorsFor({ ...r2, R2_BUCKET: 'Bad_Name' })[0]).toContain('R2_BUCKET');
+  });
+
   it('rejects a database URL that is not Postgres', () => {
     expect(errorsFor({ DATABASE_URL: 'mysql://x/y' })[0]).toContain('DATABASE_URL');
   });

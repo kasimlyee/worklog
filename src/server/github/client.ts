@@ -17,10 +17,19 @@ export type PullRequestData = { readonly title: string; readonly state: PrState 
 
 export type GitHubUser = { readonly id: number; readonly login: string };
 
+export type CreatedIssue = { readonly id: number; readonly number: number; readonly url: string };
+
 export type GitHubClient = {
   readonly fetchPullRequest: (ref: PrRef) => Promise<Result<PullRequestData, GitHubErrorCode>>;
   /** BR-62: a GitHub account by its login, for an invite. */
   readonly fetchUser: (login: string) => Promise<Result<GitHubUser, GitHubErrorCode>>;
+  /** BR-63: opens an issue (the token needs Issues: write on the repository). */
+  readonly createIssue: (
+    repository: { readonly owner: string; readonly repo: string },
+    issue: { readonly title: string; readonly body: string },
+  ) => Promise<Result<CreatedIssue, GitHubErrorCode>>;
+  /** BR-63: puts an issue on an organisation's GitHub Project (the token needs Projects: write). */
+  readonly addIssueToProject: (org: string, projectNumber: number, issueId: number) => Promise<Result<null, GitHubErrorCode>>;
 };
 
 type ClientOptions = {
@@ -37,6 +46,8 @@ const pullResponse = z.object({
   state: z.enum(['open', 'closed']),
   merged_at: z.string().nullable(),
 });
+
+const createdIssueResponse = z.object({ id: z.number().int().positive(), number: z.number().int().positive(), html_url: z.url() });
 
 const userResponse = z.object({ id: z.number().int().positive(), login: z.string().min(1).max(39) });
 
@@ -57,14 +68,16 @@ function statusError(response: Response): GitHubErrorCode {
 
 /** docs/02 §8: one GET per PR, validated; `fetch` is injected so tests never call GitHub. */
 export function createGitHubClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 5000 }: ClientOptions): GitHubClient {
-  async function getJson(path: string): Promise<Result<unknown, GitHubErrorCode>> {
+  async function getJson(path: string, post?: unknown): Promise<Result<unknown, GitHubErrorCode>> {
     let response: Response;
     try {
       response = await fetchImpl(`${apiUrl}${path}`, {
+        ...(post === undefined ? {} : { method: 'POST', body: JSON.stringify(post) }),
         headers: {
           Accept: 'application/vnd.github+json',
           Authorization: `Bearer ${token}`,
           'X-GitHub-Api-Version': apiVersion,
+          ...(post === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         signal: AbortSignal.timeout(timeoutMs),
         cache: 'no-store',
@@ -83,6 +96,20 @@ export function createGitHubClient({ fetch: fetchImpl, apiUrl, token, timeoutMs 
   }
 
   return {
+    createIssue: async ({ owner, repo }, issue) => {
+      const body = await getJson(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`, issue);
+      if (!body.ok) {
+        return body;
+      }
+      const parsed = createdIssueResponse.safeParse(body.value);
+      return parsed.success ? ok({ id: parsed.data.id, number: parsed.data.number, url: parsed.data.html_url }) : err('invalid_response');
+    },
+
+    addIssueToProject: async (org, projectNumber, issueId) => {
+      const body = await getJson(`/orgs/${encodeURIComponent(org)}/projectsV2/${String(projectNumber)}/items`, { type: 'Issue', id: issueId });
+      return body.ok ? ok(null) : body;
+    },
+
     fetchUser: async (login) => {
       const body = await getJson(`/users/${encodeURIComponent(login)}`);
       if (!body.ok) {

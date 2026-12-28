@@ -263,9 +263,23 @@ export type MembersTable = {
   lastSignedInAt: Timestamp | null;
 };
 
+/** BR-63: an issue reported here and opened on GitHub, with its files in R2. */
+export type IssueReportsTable = {
+  id: Generated<string>;
+  projectId: string;
+  repository: string;
+  title: string;
+  githubIssueUrl: string;
+  imageKey: string | null;
+  videoKey: string | null;
+  reportedBy: ColumnType<string, number | string, never>;
+  createdAt: CreatedAt;
+};
+
 export type Database = {
   sessions: SessionsTable;
   members: MembersTable;
+  issueReports: IssueReportsTable;
   projects: ProjectsTable;
   areas: AreasTable;
   people: PeopleTable;
@@ -310,6 +324,10 @@ const userEnum = (nullable = false): ColumnSpec => ({ type: 'USER-DEFINED', null
 export const schemaContract = {
   sessions: { tokenHash: { type: 'bytea', nullable: false }, githubUserId: { type: 'bigint', nullable: false }, createdAt: tz, expiresAt: tz },
   members: { id: uuid, githubUserId: { type: 'bigint', nullable: false }, githubLogin: text, invitedAt: tz, lastSignedInAt: tzNull },
+  issueReports: {
+    id: uuid, projectId: uuid, repository: text, title: text, githubIssueUrl: text, imageKey: textNull, videoKey: textNull,
+    reportedBy: { type: 'bigint', nullable: false }, createdAt: tz,
+  },
   projects: {
     id: uuid, slug: text, name: text, description: text, archivedAt: tzNull,
     githubOwner: textNull, githubProjectNumber: { type: 'integer', nullable: true }, githubSince: dateNull, createdAt: tz, updatedAt: tz,

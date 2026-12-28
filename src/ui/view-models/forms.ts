@@ -20,3 +20,8 @@ export type FormAction = (state: FormState, formData: FormData) => Promise<FormS
 export type PlainAction = (formData: FormData) => Promise<void>;
 
 export const idleForm: FormState = { status: 'idle' };
+
+/** BR-63: where the browser may upload one file, or why it may not. */
+export type UploadTicket = { readonly ok: true; readonly key: string; readonly uploadUrl: string } | { readonly ok: false; readonly message: string };
+
+export type PrepareUpload = (input: { readonly kind: 'image' | 'video'; readonly contentType: string; readonly size: number }) => Promise<UploadTicket>;

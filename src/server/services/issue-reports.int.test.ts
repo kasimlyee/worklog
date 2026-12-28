@@ -1,0 +1,138 @@
+import { describe, expect, it, vi } from 'vitest';
+import { err, ok } from '#src/lib/result.ts';
+import type { GitHubClient } from '#src/server/github/client.ts';
+import type { WorkClient } from '#src/server/github/work.ts';
+import { insertMember } from '#src/server/repositories/members.ts';
+import { aPerson, aProject } from '#tests/fixtures/builders.ts';
+import { testDb } from '#tests/setup/test-db.ts';
+import { getReportForm, mediaDownloadUrl, prepareUpload, reportIssue, type IssueReportDeps } from './issue-reports.ts';
+
+const r2 = { accountId: 'a'.repeat(32), accessKeyId: 'key', secretAccessKey: 'secret', bucket: 'worklog-media' };
+const owner = 42;
+const ids = ['11111111-2222-4333-8444-555555555555', '66666666-7777-4888-8999-000000000000'];
+
+function fakes(overrides: { readonly stored?: Readonly<Record<string, { size: number; type: string }>>; readonly addFails?: boolean; readonly createFails?: boolean } = {}) {
+  const created: { repo: string; title: string; body: string }[] = [];
+  const added: { org: string; number: number; issueId: number }[] = [];
+  const github: GitHubClient = {
+    fetchPullRequest: () => Promise.resolve(err('not_found_or_no_access')),
+    fetchUser: () => Promise.resolve(err('not_found_or_no_access')),
+    createIssue: (repository, issue) => {
+      created.push({ repo: `${repository.owner}/${repository.repo}`, ...issue });
+      return Promise.resolve(overrides.createFails === true ? err('forbidden') : ok({ id: 9001, number: 12, url: 'https://github.com/acme/app/issues/12' }));
+    },
+    addIssueToProject: (org, number, issueId) => {
+      added.push({ org, number, issueId });
+      return Promise.resolve(overrides.addFails === true ? err('forbidden') : ok(null));
+    },
+  };
+  const work: WorkClient = {
+    fetchProject: () => Promise.resolve(err('not_found_or_no_access')),
+    fetchMergedPullRequests: () => Promise.resolve(ok([])),
+    fetchReleases: () => Promise.resolve(ok([])),
+    fetchRepository: () => Promise.resolve(ok(null)),
+    fetchProjectRepositories: () => Promise.resolve(ok([{ owner: 'acme', repo: 'app' }, { owner: 'acme', repo: 'api' }])),
+  };
+  const stored = overrides.stored ?? {};
+  const fetchImpl = vi.fn((input: string | URL | Request) => {
+    const key = decodeURIComponent(new URL(input instanceof Request ? input.url : input.toString()).pathname.replace('/worklog-media/', ''));
+    const object = stored[key];
+    return Promise.resolve(object === undefined ? new Response(null, { status: 404 }) : new Response(null, { status: 200, headers: { 'content-length': String(object.size), 'content-type': object.type } }));
+  });
+  let next = 0;
+  const deps: IssueReportDeps = {
+    db: testDb(), github, work, r2, appUrl: 'https://worklog.example.com', ownerUserId: owner, ownerName: 'Kasim',
+    fetch: fetchImpl, now: () => new Date('2026-12-28T10:00:00Z'), newId: () => ids[next++ % ids.length] ?? '',
+  };
+  return { deps, created, added };
+}
+
+const linked = async () => (await aProject(testDb(), { githubOwner: 'acme', githubProjectNumber: 2, githubSince: '2026-12-18' })).id;
+const imageKey = `reports/2026-12/${ids[0] ?? ''}.png`;
+const videoKey = `reports/2026-12/${ids[1] ?? ''}.mp4`;
+
+describe('reporting an issue', () => {
+  it('BR-63: offers the GitHub Project’s repositories, and explains when it cannot', async () => {
+    const { deps } = fakes();
+    const projectId = await linked();
+    const unlinked = (await aProject(testDb())).id;
+
+    expect(await getReportForm(deps, projectId)).toEqual({ available: true, repositories: ['acme/api', 'acme/app'] });
+    expect(await getReportForm(deps, unlinked)).toMatchObject({ available: false });
+    expect(await getReportForm({ ...deps, r2: null }, projectId)).toMatchObject({ available: false });
+  });
+
+  it('BR-63: gives a signed upload URL only for an allowed file', () => {
+    const { deps } = fakes();
+
+    const prepared = prepareUpload(deps, { kind: 'image', contentType: 'image/png', size: 5000 });
+    expect(prepared.ok && prepared.value.key).toBe(imageKey);
+    expect(prepared.ok && new URL(prepared.value.uploadUrl).searchParams.get('X-Amz-SignedHeaders')).toBe('content-type;host');
+    expect(prepareUpload(deps, { kind: 'video', contentType: 'video/mp4', size: 200 * 1024 * 1024 })).toEqual({
+      ok: false, error: { code: 'invalid', fieldErrors: { video: 'The video is larger than 100 MB.' } },
+    });
+  });
+
+  it('BR-63: opens the issue with links to its files, puts it on the GitHub Project and keeps the report', async () => {
+    const { deps, created, added } = fakes({ stored: { [imageKey]: { size: 5000, type: 'image/png' }, [videoKey]: { size: 9_000_000, type: 'video/mp4' } } });
+    const projectId = await linked();
+    await insertMember(testDb(), { githubUserId: 77, githubLogin: 'sam-dev' });
+    await aPerson(testDb(), { name: 'Sam', githubLogin: 'Sam-Dev' });
+
+    const result = await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: ' Save fails ', description: 'Tap save twice.', imageKey, videoKey });
+
+    expect(result).toEqual({ ok: true, value: { url: 'https://github.com/acme/app/issues/12', onProject: true } });
+    expect(created).toEqual([{
+      repo: 'acme/app',
+      title: 'Save fails',
+      body: `Tap save twice.\n\n**Image:** https://worklog.example.com/media/${imageKey}\n\n**Video:** https://worklog.example.com/media/${videoKey}\n\n_Reported by Sam via Worklog. Files open for signed-in Worklog users._`,
+    }]);
+    expect(added).toEqual([{ org: 'acme', number: 2, issueId: 9001 }]);
+    expect(await testDb().selectFrom('issueReports').select(['repository', 'githubIssueUrl', 'imageKey', 'videoKey', 'reportedBy']).execute()).toEqual([
+      { repository: 'acme/app', githubIssueUrl: 'https://github.com/acme/app/issues/12', imageKey, videoKey, reportedBy: '77' },
+    ]);
+    expect(await mediaDownloadUrl(deps, imageKey)).toContain('X-Amz-Signature=');
+    expect(await mediaDownloadUrl(deps, `reports/2026-12/${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}.png`)).toBeNull();
+  });
+
+  it('BR-63: the owner is named by REPORT_AUTHOR_NAME, and a report needs no files', async () => {
+    const { deps, created } = fakes();
+    const projectId = await linked();
+
+    await reportIssue(deps, projectId, String(owner), { repository: 'ACME/API', title: 'Typo' });
+
+    expect(created).toEqual([{ repo: 'acme/api', title: 'Typo', body: '_Reported by Kasim via Worklog. Files open for signed-in Worklog users._' }]);
+  });
+
+  it.each([
+    ['a repository not on the GitHub Project', { repository: 'acme/other', title: 'x' }, { repository: 'Choose one of the project’s repositories.' }],
+    ['a file that never arrived', { repository: 'acme/app', title: 'x', imageKey }, { image: 'The image did not finish uploading. Attach it again.' }],
+    ['a key the server did not give', { repository: 'acme/app', title: 'x', imageKey: 'other/thing.png' }, { image: 'Attach the image again.' }],
+    ['an image sent under the video', { repository: 'acme/app', title: 'x', videoKey: imageKey }, { video: 'Attach the video again.' }],
+  ])('BR-63: refuses %s and opens nothing', async (_label, input, fieldErrors) => {
+    const { deps, created } = fakes();
+    const projectId = await linked();
+
+    expect(await reportIssue(deps, projectId, String(owner), input)).toEqual({ ok: false, error: { code: 'invalid', fieldErrors } });
+    expect(created).toEqual([]);
+  });
+
+  it('BR-63: refuses an upload larger than allowed, checked on the stored object', async () => {
+    const { deps, created } = fakes({ stored: { [imageKey]: { size: 50 * 1024 * 1024, type: 'image/png' } } });
+
+    expect(await reportIssue(deps, await linked(), String(owner), { repository: 'acme/app', title: 'x', imageKey })).toEqual({
+      ok: false, error: { code: 'invalid', fieldErrors: { image: 'The image is larger than 10 MB.' } },
+    });
+    expect(created).toEqual([]);
+  });
+
+  it('BR-63: says when the token may not open issues, and when the issue could not join the GitHub Project', async () => {
+    const projectId = await linked();
+    const refused = fakes({ createFails: true });
+    expect(await reportIssue(refused.deps, projectId, String(owner), { repository: 'acme/app', title: 'x' })).toMatchObject({ ok: false, error: { code: 'conflict' } });
+    expect(await testDb().selectFrom('issueReports').selectAll().execute()).toEqual([]);
+
+    const notAdded = fakes({ addFails: true });
+    expect(await reportIssue(notAdded.deps, projectId, String(owner), { repository: 'acme/app', title: 'x' })).toMatchObject({ ok: true, value: { onProject: false } });
+  });
+});

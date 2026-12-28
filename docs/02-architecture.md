@@ -502,6 +502,7 @@ ReportRequest ──▶ load (repositories, fixed queries) ──▶ ReportData
 | Malicious links | `https?://` only (DB checks + validation), `rel="noopener noreferrer"`, `target="_blank"` |
 | Clickjacking | `frame-ancestors 'none'` |
 | Data loss | Archive instead of delete for referenced entities; Neon point-in-time restore |
+| Reported files (BR-63) | Private R2 bucket; the server picks every key; uploads are presigned for one key and its Content-Type, and the stored size and type are checked before an issue is opened; `/media/…` serves only keys a report names, to signed-in users, as a 10-minute presigned URL (no-store); `connect-src` allows only the configured account's R2 endpoint. Signed with `node:crypto` (SigV4), no SDK: tested against aws4fetch's output. |
 
 Headers: CSP (nonce, `default-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`), HSTS, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, a restrictive `Permissions-Policy`. Static headers live in `next.config.ts`; the CSP with its nonce is set in `proxy.ts`.
 
@@ -517,7 +518,8 @@ All configuration is environment variables, parsed once with zod in `server/env.
 | `DATABASE_URL_DIRECT` | Neon direct URL | Migrations only |
 | `GITHUB_OAUTH_CLIENT_ID` / `_SECRET` | | OAuth App credentials |
 | `ALLOWED_GITHUB_USER_ID` | `1234567` | The owner's numeric id, not the login |
-| `GITHUB_PR_TOKEN` | `github_pat_…` | Fine-grained, read-only pull requests |
+| `GITHUB_PR_TOKEN` | `github_pat_…` | Fine-grained. Reads pull requests and projects; with BR-63 also Issues: write and Projects: write |
+| `R2_ACCOUNT_ID` … `R2_BUCKET` | | Optional, all four or none (BR-63) |
 | `GITHUB_ALLOWED_ORGS` | `suds-tech` | Comma-separated |
 | `GITHUB_API_URL` | `https://api.github.com` | Optional, defaults to GitHub. Must be `https://`, or `http://localhost:{port}` for the E2E fake. Never set in production. |
 | `REPORT_AUTHOR_NAME` | `Kasim …` | Shown on reports |

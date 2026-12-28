@@ -20,4 +20,13 @@ describe('content security policy', () => {
   it('relaxes only what the development server needs', () => {
     expect(contentSecurityPolicy('abc', { isDevelopment: true, isHttps: false })).toContain("'unsafe-eval'");
   });
+
+  it('BR-63: lets the browser upload to the configured R2 account only', () => {
+    const account = 'a'.repeat(32);
+    expect(contentSecurityPolicy('abc', { isDevelopment: false, isHttps: true, r2AccountId: account })).toContain(
+      `connect-src 'self' https://${account}.r2.cloudflarestorage.com;`,
+    );
+    expect(contentSecurityPolicy('abc', { isDevelopment: false, isHttps: true })).toContain("connect-src 'self';");
+    expect(contentSecurityPolicy('abc', { isDevelopment: false, isHttps: true, r2AccountId: 'evil.com x' })).toContain("connect-src 'self';");
+  });
 });

@@ -7,6 +7,7 @@ import { createGitHubClient } from '#src/server/github/client.ts';
 import { createWorkClient } from '#src/server/github/work.ts';
 import type { SyncDeps } from '#src/server/services/github-sync.ts';
 import type { MemberDeps } from '#src/server/services/members.ts';
+import type { IssueReportDeps } from '#src/server/services/issue-reports.ts';
 import type { PullRequestDeps } from '#src/server/services/pull-requests.ts';
 
 /** BR-02: today in the app time zone, from the real clock. */
@@ -43,6 +44,27 @@ export function appMemberDeps(): MemberDeps {
     db: appDb(),
     github: createGitHubClient({ fetch, apiUrl: config.GITHUB_API_URL, token: config.GITHUB_PR_TOKEN }),
     ownerUserId: config.ALLOWED_GITHUB_USER_ID,
+  };
+}
+
+/** BR-63: reporting issues: GitHub (Worklog's token), the R2 bucket when configured. */
+export function appIssueReportDeps(): IssueReportDeps {
+  const config = env();
+  const { R2_ACCOUNT_ID: accountId, R2_ACCESS_KEY_ID: accessKeyId, R2_SECRET_ACCESS_KEY: secretAccessKey, R2_BUCKET: bucket } = config;
+  return {
+    db: appDb(),
+    github: createGitHubClient({ fetch, apiUrl: config.GITHUB_API_URL, token: config.GITHUB_PR_TOKEN }),
+    work: createWorkClient({ fetch, apiUrl: config.GITHUB_API_URL, token: config.GITHUB_PR_TOKEN }),
+    r2:
+      accountId === undefined || accessKeyId === undefined || secretAccessKey === undefined || bucket === undefined
+        ? null
+        : { accountId, accessKeyId, secretAccessKey, bucket },
+    appUrl: config.APP_URL,
+    ownerUserId: config.ALLOWED_GITHUB_USER_ID,
+    ownerName: config.REPORT_AUTHOR_NAME,
+    fetch,
+    now: () => new Date(),
+    newId: () => crypto.randomUUID(),
   };
 }
 

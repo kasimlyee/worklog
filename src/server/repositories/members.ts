@@ -42,3 +42,14 @@ export async function deleteMember(db: Db, memberId: string): Promise<boolean> {
 export async function touchMemberSignIn(db: Db, githubUserId: number, at: Date): Promise<void> {
   await db.updateTable('members').set({ lastSignedInAt: at }).where('githubUserId', '=', String(githubUserId)).execute();
 }
+
+/** BR-63: how a signed-in member is named: the person with their login, else the login. */
+export async function selectMemberName(db: Db, githubUserId: string): Promise<string | undefined> {
+  const row = await db
+    .selectFrom('members as m')
+    .leftJoin('people as p', (join) => join.on((eb) => eb(eb.fn('lower', ['p.githubLogin']), '=', eb.fn('lower', ['m.githubLogin']))))
+    .select(['m.githubLogin', 'p.name'])
+    .where('m.githubUserId', '=', githubUserId)
+    .executeTakeFirst();
+  return row === undefined ? undefined : (row.name ?? row.githubLogin);
+}

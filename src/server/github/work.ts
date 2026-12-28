@@ -26,6 +26,8 @@ export type WorkClient = {
   ) => Promise<Result<readonly GitHubPullRequest[], GitHubErrorCode>>;
   /** BR-59: releases published on or after `since`, newest first. */
   readonly fetchReleases: (owner: string, repo: string, since: IsoDate) => Promise<Result<readonly GitHubRelease[], GitHubErrorCode>>;
+  /** BR-63: the repositories linked to a GitHub Project, without its items. */
+  readonly fetchProjectRepositories: (owner: string, number: number) => Promise<Result<readonly RepoName[], GitHubErrorCode>>;
   /** BR-61: a repository's current name (GitHub follows renames), or null when it is gone. */
   readonly fetchRepository: (owner: string, repo: string) => Promise<Result<RepoName | null, GitHubErrorCode>>;
 };
@@ -172,6 +174,16 @@ const releasesQuery = `query($owner: String!, $repo: String!, $after: String) {
     }
   }
 }`;
+
+const projectRepositoriesQuery = `query($owner: String!, $number: Int!) {
+  organization(login: $owner) { projectV2(number: $number) { repositories(first: 50) { nodes { name owner { login } } } } }
+}`;
+
+const projectRepositoriesPage = z.object({
+  organization: z
+    .object({ projectV2: z.object({ repositories: z.object({ nodes: z.array(z.object({ name: z.string(), owner: login })) }) }).nullable() })
+    .nullable(),
+});
 
 const repositoryQuery = `query($owner: String!, $repo: String!) {
   repository(owner: $owner, name: $repo) { name owner { login } }
@@ -356,6 +368,22 @@ export function createWorkClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 
         after = page.pageInfo.hasNextPage && !older ? page.pageInfo.endCursor : null;
       } while (after !== null);
       return ok(releases);
+    },
+
+    fetchProjectRepositories: async (owner, number) => {
+      const answer = await graphql(projectRepositoriesQuery, { owner, number });
+      if (!answer.ok) {
+        return answer;
+      }
+      const parsed = projectRepositoriesPage.safeParse(answer.value);
+      if (!parsed.success) {
+        return err('invalid_response');
+      }
+      const project = parsed.data.organization?.projectV2;
+      if (project === null || project === undefined) {
+        return err('not_found_or_no_access');
+      }
+      return ok(project.repositories.nodes.map((node) => ({ owner: node.owner.login, repo: node.name })));
     },
 
     fetchRepository: async (owner, repo) => {

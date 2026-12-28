@@ -11,7 +11,12 @@ const sessionCookies = ['__Host-session', 'worklog_session'];
 // The sync route checks its own shared secret (BR-56); it never has a session cookie.
 const publicPaths = ['/sign-in', '/auth/github', '/auth/github/callback', '/api/github-sync'];
 
-export function contentSecurityPolicy(nonce: string, { isDevelopment, isHttps }: { readonly isDevelopment: boolean; readonly isHttps: boolean }): string {
+export function contentSecurityPolicy(
+  nonce: string,
+  { isDevelopment, isHttps, r2AccountId }: { readonly isDevelopment: boolean; readonly isHttps: boolean; readonly r2AccountId?: string | undefined },
+): string {
+  // BR-63: the browser uploads reported issues' files straight to this account's R2 endpoint.
+  const r2 = r2AccountId !== undefined && /^[a-f0-9]{32}$/.test(r2AccountId) ? ` https://${r2AccountId}.r2.cloudflarestorage.com` : '';
   return [
     "default-src 'self'",
     // 'strict-dynamic' lets Next.js's nonce'd bootstrap load its own chunks.
@@ -19,7 +24,7 @@ export function contentSecurityPolicy(nonce: string, { isDevelopment, isHttps }:
     `style-src 'self'${isDevelopment ? " 'unsafe-inline'" : ` 'nonce-${nonce}'`}`,
     "img-src 'self' data: blob:",
     "font-src 'self'",
-    "connect-src 'self'",
+    `connect-src 'self'${r2}`,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
@@ -43,6 +48,7 @@ export function proxy(request: NextRequest): NextResponse {
   const csp = contentSecurityPolicy(nonce, {
     isDevelopment: process.env.NODE_ENV === 'development',
     isHttps: process.env['APP_URL']?.startsWith('https://') ?? true,
+    r2AccountId: process.env['R2_ACCOUNT_ID'],
   });
   const headers = new Headers(request.headers);
   headers.set('x-nonce', nonce);

@@ -3,7 +3,7 @@ import type { Pickers } from '#src/ui/view-models/common.ts';
 import type { FormAction, PlainAction } from '#src/ui/view-models/forms.ts';
 import type { IssueDetailVM, IssueFormValues, IssueHistoryVM, IssueListControls, IssueVM } from '#src/ui/view-models/issues.ts';
 import { IssueHistory } from './issue-history.tsx';
-import { newItemHref, projectHref } from '#src/ui/routes.ts';
+import { newItemHref, projectHref, reportIssueHref } from '#src/ui/routes.ts';
 import { ActionButton } from './action-button.tsx';
 import { ConfirmDialog } from './confirm-dialog.tsx';
 import { OpenQuickLog } from './entry-form.tsx';
@@ -74,9 +74,14 @@ export function IssuesScreen({
         title="Issues"
         description="Reminders for problems tracked elsewhere: who has it, and by when."
         actions={
-          <Link className="button" data-variant="primary" href={newItemHref(projectId, 'issues')}>
-            New issue
-          </Link>
+          <>
+            <Link className="button" href={reportIssueHref(projectId)}>
+              Report on GitHub
+            </Link>
+            <Link className="button" data-variant="primary" href={newItemHref(projectId, 'issues')}>
+              New issue
+            </Link>
+          </>
         }
       />
       <IssueControls projectId={projectId} controls={controls} />

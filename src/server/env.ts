@@ -49,7 +49,16 @@ const envSchema = z.object({
   REPORT_AUTHOR_NAME: requiredText.max(120),
   // BR-56: shared with the scheduled function; without it the sync route does not exist.
   GITHUB_SYNC_SECRET: z.string().min(32, 'must be at least 32 characters').optional(),
-});
+  // BR-63: the private R2 bucket for reported issues' images and videos. All four or none;
+  // without them the report form is not offered.
+  R2_ACCOUNT_ID: z.string().regex(/^[a-f0-9]{32}$/, 'must be the 32-character Cloudflare account id').optional(),
+  R2_ACCESS_KEY_ID: z.string().min(1).optional(),
+  R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+  R2_BUCKET: z.string().regex(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/, 'must be an R2 bucket name').optional(),
+}).refine(
+  (value) => [value.R2_ACCOUNT_ID, value.R2_ACCESS_KEY_ID, value.R2_SECRET_ACCESS_KEY, value.R2_BUCKET].filter((part) => part === undefined).length % 4 === 0,
+  { message: 'set all four R2_ variables, or none', path: ['R2_BUCKET'] },
+);
 
 export type Env = z.infer<typeof envSchema>;
 

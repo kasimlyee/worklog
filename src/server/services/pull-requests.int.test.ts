@@ -12,7 +12,10 @@ import {
 const now = new Date('2026-11-10T08:00:00Z');
 
 function github(result: Awaited<ReturnType<GitHubClient['fetchPullRequest']>>): GitHubClient & { fetchPullRequest: ReturnType<typeof vi.fn> } {
-  return { fetchPullRequest: vi.fn(() => Promise.resolve(result)), fetchUser: () => Promise.resolve(err('not_found_or_no_access')) };
+  return { fetchPullRequest: vi.fn(() => Promise.resolve(result)), fetchUser: () => Promise.resolve(err('not_found_or_no_access')),
+    createIssue: () => Promise.resolve(err('forbidden')),
+    addIssueToProject: () => Promise.resolve(err('forbidden')),
+  };
 }
 
 function deps(client: GitHubClient): PullRequestDeps {

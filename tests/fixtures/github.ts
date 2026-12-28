@@ -16,6 +16,8 @@ export function fakeGitHub(
     fetchPullRequest: vi.fn((ref: { readonly number: number }) =>
       Promise.resolve(ok(data ?? { title: `PR ${String(ref.number)}`, state: 'open' as const })),
     ),
+    createIssue: () => Promise.resolve(err('forbidden' as const)),
+    addIssueToProject: () => Promise.resolve(err('forbidden' as const)),
     fetchUser: (login: string) => {
       const user = users.find((known) => known.login.toLowerCase() === login.toLowerCase());
       return Promise.resolve(user === undefined ? err('not_found_or_no_access' as const) : ok(user));

@@ -4,6 +4,7 @@ import { aProject } from '#tests/fixtures/builders.ts';
 import * as auth from './auth.ts';
 import * as entries from './entries.ts';
 import * as github from './github.ts';
+import * as issueReports from './issue-reports.ts';
 import * as issues from './issues.ts';
 import * as members from './members.ts';
 import * as notes from './notes.ts';
@@ -46,7 +47,7 @@ const actionsOf = (modules: Readonly<Record<string, object>>): { name: string; a
       .filter((entry): entry is [string, (...args: unknown[]) => Promise<unknown>] => typeof entry[1] === 'function')
       .map(([name, action]) => ({ name: `${moduleName}.${name}`, action })),
   );
-const actions = actionsOf({ auth, entries, github, issues, members, notes, plans, projects, pullRequests, releases });
+const actions = actionsOf({ auth, entries, github, issueReports, issues, members, notes, plans, projects, pullRequests, releases });
 // BR-62: settings, people and invites.
 const ownerActions = actionsOf({ github, members, projects });
 
