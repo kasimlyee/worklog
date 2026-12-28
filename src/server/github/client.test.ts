@@ -97,15 +97,15 @@ describe('GitHub client', () => {
 
   it('BR-63: opens an issue with an assignee and returns who GitHub assigned', async () => {
     const { client, fetchMock } = clientReturning(
-      Response.json({ id: 9001, number: 12, html_url: 'https://github.com/acme/app/issues/12', assignees: [{ login: 'sam-dev' }] }, { status: 201 }),
+      Response.json({ id: 9001, number: 12, html_url: 'https://github.com/acme/app/issues/12', assignees: [{ login: 'sam-dev' }], type: { name: 'Bug' } }, { status: 201 }),
     );
 
-    expect(await client.createIssue({ owner: 'acme', repo: 'app' }, { title: 'x', body: 'y', assignees: ['sam-dev'] })).toEqual({
-      ok: true, value: { id: 9001, number: 12, url: 'https://github.com/acme/app/issues/12', assignees: ['sam-dev'] },
+    expect(await client.createIssue({ owner: 'acme', repo: 'app' }, { title: 'x', body: 'y', assignees: ['sam-dev'], type: 'Bug' })).toEqual({
+      ok: true, value: { id: 9001, number: 12, url: 'https://github.com/acme/app/issues/12', assignees: ['sam-dev'], type: 'Bug' },
     });
     expect(fetchMock).toHaveBeenCalledWith(
       'https://api.github.com/repos/acme/app/issues',
-      expect.objectContaining({ method: 'POST', body: JSON.stringify({ title: 'x', body: 'y', assignees: ['sam-dev'] }) }),
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ title: 'x', body: 'y', assignees: ['sam-dev'], type: 'Bug' }) }),
     );
   });
 

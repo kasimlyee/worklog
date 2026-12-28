@@ -31,6 +31,7 @@ describe('report an issue form (BR-63)', () => {
 
     await userEvent.selectOptions(screen.getByLabelText('Repository'), 'acme/app');
     await userEvent.type(screen.getByLabelText('Title'), 'Save fails');
+    await userEvent.selectOptions(screen.getByLabelText('Type (optional)'), 'bug');
     await userEvent.selectOptions(screen.getByLabelText('Assignee (optional)'), 'sam-dev');
     await userEvent.type(screen.getByLabelText('Target date (optional)'), '2026-12-31');
     await userEvent.selectOptions(screen.getByLabelText('Priority (optional)'), 'urgent');
@@ -51,15 +52,17 @@ describe('report an issue form (BR-63)', () => {
     expect(sent[0]?.get('assignee')).toBe('sam-dev');
     expect(sent[0]?.get('targetDate')).toBe('2026-12-31');
     expect(sent[0]?.get('priority')).toBe('urgent');
+    expect(sent[0]?.get('kind')).toBe('bug');
     expect([...(sent[0]?.keys() ?? [])].some((name) => name.endsWith('File'))).toBe(false);
   });
 
-  it('BR-63: a member sees no assignee, date or priority', () => {
+  it('BR-63: a member sees no assignee, date or priority, but can set the type', () => {
     render(<IssueReportForm repositories={repositories} limits={limits} owner={null} prepare={vi.fn<PrepareUpload>()} report={vi.fn<FormAction>()} />);
 
     expect(screen.queryByLabelText('Assignee (optional)')).toBeNull();
     expect(screen.queryByLabelText('Target date (optional)')).toBeNull();
     expect(screen.queryByLabelText('Priority (optional)')).toBeNull();
+    expect(screen.getByLabelText('Type (optional)')).toBeDefined();
   });
 
   it('BR-63: refuses a file that is too large before uploading, and a chosen file can be removed', async () => {

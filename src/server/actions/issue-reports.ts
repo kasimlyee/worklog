@@ -26,12 +26,13 @@ export async function reportIssueAction(projectId: string, _previous: FormState,
     return toFormState(result, formData, null);
   }
   revalidateProject(projectId);
-  const { url, onProject, assigned, dated, prioritised } = result.value;
+  const { url, onProject, assigned, dated, prioritised, typed } = result.value;
   const notes = [
     onProject ? 'added to the project' : 'not added to the GitHub Project (the token needs Projects: read and write)',
     assigned === false ? 'not assigned (GitHub dropped the assignee: they need access to the repository)' : null,
     dated === false ? 'Target date not set (add it on GitHub)' : null,
     prioritised === false ? 'Priority not set (add it on GitHub)' : null,
+    typed === false ? 'Type not set (add it on GitHub)' : null,
     assigned === true && dated === true ? 'Worklog copies it at the next sync' : null,
   ].filter((note) => note !== null);
   return { status: 'success', message: `Opened on GitHub: ${url}. ${notes.join('; ')}.` };

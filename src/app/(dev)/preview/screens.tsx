@@ -41,6 +41,20 @@ export const screens: Readonly<Record<string, Preview>> = {
   'log-empty': { element: <LogScreen projectId={id} vm={f.emptyLog} pickers={f.emptyPickers} /> },
   'entry-edit': { element: <EntryEditScreen projectId={id} entryId="e1" values={f.entryValues} pickers={f.pickers} update={form} remove={plain} /> },
   issues: { element: <IssuesScreen projectId={id} open={f.issues.slice(0, 2)} resolved={f.issues.slice(2)} /> },
+  'issues-waiting': {
+    element: (
+      <IssuesScreen
+        projectId={id}
+        open={f.issues.slice(0, 2)}
+        resolved={[]}
+        waiting={[
+          { url: 'https://github.com/acme/app/issues/7', title: 'Marketing Roofs on Nestly', missing: 'an assignee and a Target date or Week' },
+          { url: 'https://github.com/acme/app/issues/8', title: 'Search under tours redirects to Explore instead of keeping the tour results until the client clears them', missing: 'a Target date or Week' },
+        ]}
+        schedule={{ assignees: [{ value: 'sam-dev', label: 'Sam (sam-dev)' }], save: form }}
+      />
+    ),
+  },
   issue: {
     element: <IssueScreen projectId={id} issue={f.issueDetail} history={f.openIssueHistory} pickers={f.pickers} update={form} setStatus={plain} remove={plain} />,
   },

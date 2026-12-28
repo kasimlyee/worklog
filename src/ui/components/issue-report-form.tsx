@@ -235,6 +235,16 @@ export function IssueReportForm({
     <ActionForm action={submit} submitLabel="Report on GitHub" pendingLabel="Uploading and reporting…" label="Report an issue">
       <SelectField name="repository" label="Repository" options={repositories} emptyLabel="Choose a repository" />
       <TextField name="title" label="Title" required maxLength={256} wide />
+      <SelectField
+        name="kind"
+        label="Type (optional)"
+        options={[
+          { value: 'bug', label: 'Bug' },
+          { value: 'feature', label: 'Feature' },
+          { value: 'task', label: 'Task (small change or chore)' },
+        ]}
+        emptyLabel="Not set"
+      />
       <TextAreaField name="description" label="Description (optional)" maxLength={10000} />
       {owner === null ? null : (
         <>

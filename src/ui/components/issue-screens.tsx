@@ -24,6 +24,9 @@ const priorityOptions = [
   { value: 'low', label: 'Low' },
 ] as const;
 
+/** BR-54: Issue | Assignee | Target date | Priority | Save. */
+const waitingColumns = 'md:grid-cols-[minmax(0,1fr)_12rem_10rem_8rem_5rem]';
+
 /** BR-37: filter by priority and sort by priority or deadline — a GET form, no JavaScript. */
 function IssueControls({ projectId, controls }: { readonly projectId: string; readonly controls: IssueListControls }): React.JSX.Element {
   const isFiltered = controls.priority !== '' || controls.sortBy !== 'deadline';
@@ -94,25 +97,36 @@ export function IssuesScreen({
         <Section title={`Not scheduled yet (${String(waiting.length)})`}>
           <p className="mb-2 text-sm text-muted">
             Open on GitHub. Worklog copies each one once it has an assignee and a Target date or Week
-            {schedule === undefined ? ', set on GitHub.' : ': set them here and they are saved on GitHub.'}
+            {schedule === undefined ? ', set on GitHub.' : ': set them here and Save writes them to GitHub.'}
           </p>
-          <ul className="divide-y divide-line text-sm">
+          {/* One row per issue; on wide screens the owner's fields line up as columns. */}
+          <div className="text-sm" role="list" aria-label="Issues not scheduled yet">
+            {schedule === undefined ? null : (
+              <div aria-hidden="true" className={`hidden gap-2 border-b border-line pb-1 text-xs font-semibold uppercase text-muted md:grid ${waitingColumns}`}>
+                <span>Issue</span>
+                <span>Assignee</span>
+                <span>Target date</span>
+                <span>Priority</span>
+                <span />
+              </div>
+            )}
             {waiting.map((item) => (
-              <li key={item.url} className="py-2">
-                <ExternalLink href={item.url}>{item.title}</ExternalLink> <span className="text-muted">needs {item.missing}</span>
+              <div key={item.url} role="listitem" className={`grid items-start gap-2 border-b border-line py-2 ${schedule === undefined ? '' : waitingColumns}`}>
+                <div className="min-w-0">
+                  <ExternalLink href={item.url}>{item.title}</ExternalLink>
+                  <div className="text-xs text-muted">needs {item.missing}</div>
+                </div>
                 {schedule === undefined ? null : (
-                  <div className="mt-2">
-                    <ActionForm action={schedule.save} submitLabel="Save to GitHub" label={`Schedule ${item.title}`} layout="row" submitVariant="secondary">
-                      <HiddenField name="url" value={item.url} />
-                      <SelectField name="assignee" label="Assignee" options={schedule.assignees} emptyLabel="Keep as it is" />
-                      <TextField name="targetDate" label="Target date" type="date" />
-                      <SelectField name="priority" label="Priority" options={priorityOptions} emptyLabel="Keep as it is" />
-                    </ActionForm>
-                  </div>
+                  <ActionForm action={schedule.save} submitLabel="Save" pendingLabel="Saving…" label={`Schedule ${item.title}`} layout="cells" submitVariant="secondary">
+                    <HiddenField name="url" value={item.url} />
+                    <SelectField name="assignee" label="Assignee" hideLabel options={schedule.assignees} emptyLabel="Keep" />
+                    <TextField name="targetDate" label="Target date" hideLabel type="date" />
+                    <SelectField name="priority" label="Priority" hideLabel options={priorityOptions} emptyLabel="Keep" />
+                  </ActionForm>
                 )}
-              </li>
+              </div>
             ))}
-          </ul>
+          </div>
         </Section>
       )}
       <Section title="Resolved">

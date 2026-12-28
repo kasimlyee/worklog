@@ -17,12 +17,14 @@ type Overrides = {
   readonly createFails?: boolean;
   /** Logins GitHub drops (no access to the repository). */
   readonly dropped?: readonly string[];
+  /** GitHub drops the issue type (no push access). */
+  readonly dropType?: boolean;
   /** Project fields GitHub does not have. */
   readonly missingFields?: readonly string[];
 };
 
 function fakes(overrides: Overrides = {}) {
-  const created: { repo: string; title: string; body: string; assignees?: readonly string[] }[] = [];
+  const created: { repo: string; title: string; body: string; assignees?: readonly string[]; type?: string }[] = [];
   const added: { org: string; number: number; issueId: number }[] = [];
   const fieldsSet: { item: string; values: readonly ItemFieldValue[] }[] = [];
   const github: GitHubClient = {
@@ -33,7 +35,7 @@ function fakes(overrides: Overrides = {}) {
     createIssue: (repository, issue) => {
       created.push({ repo: `${repository.owner}/${repository.repo}`, ...issue });
       const assignees = (issue.assignees ?? []).filter((login) => !(overrides.dropped ?? []).includes(login));
-      return Promise.resolve(overrides.createFails === true ? err('forbidden') : ok({ id: 9001, number: 12, url: 'https://github.com/acme/app/issues/12', assignees }));
+      return Promise.resolve(overrides.createFails === true ? err('forbidden') : ok({ id: 9001, number: 12, url: 'https://github.com/acme/app/issues/12', assignees, type: overrides.dropType === true ? null : (issue.type ?? null) }));
     },
     addIssueToProject: (org, number, issueId) => {
       added.push({ org, number, issueId });
@@ -103,7 +105,7 @@ describe('reporting an issue', () => {
 
     const result = await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: ' Save fails ', description: 'Tap save twice.', imageKey, videoKey });
 
-    expect(result).toEqual({ ok: true, value: { url: 'https://github.com/acme/app/issues/12', onProject: true, assigned: null, dated: null, prioritised: null } });
+    expect(result).toEqual({ ok: true, value: { url: 'https://github.com/acme/app/issues/12', onProject: true, assigned: null, dated: null, prioritised: null, typed: null } });
     expect(created).toEqual([{
       repo: 'acme/app',
       title: 'Save fails',
@@ -154,6 +156,18 @@ describe('reporting an issue', () => {
     });
   });
 
+  it('BR-63, BR-58: anyone can set the issue type, and is told when GitHub dropped it', async () => {
+    const projectId = await linked();
+    await insertMember(testDb(), { githubUserId: 77, githubLogin: 'sam-dev' });
+    const { deps, created } = fakes();
+
+    expect(await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: 'x', kind: 'bug' })).toMatchObject({ ok: true, value: { typed: true } });
+    expect(created[0]?.type).toBe('Bug');
+
+    const dropped = fakes({ dropType: true });
+    expect(await reportIssue(dropped.deps, projectId, '77', { repository: 'acme/app', title: 'x', kind: 'task' })).toMatchObject({ ok: true, value: { typed: false } });
+  });
+
   it('BR-63: says when GitHub dropped the assignee or the project lacks a field', async () => {
     const { deps } = fakes({ dropped: ['sam-dev'], missingFields: ['Target date', 'Priority'] });
     const projectId = await linked();
@@ -177,6 +191,7 @@ describe('reporting an issue', () => {
     ['an assignee who is not a person with a GitHub login', { repository: 'acme/app', title: 'x', assignee: 'stranger' }, { assignee: 'Choose someone from the list.' }],
     ['a Target date that is not a date', { repository: 'acme/app', title: 'x', targetDate: '2026-02-30' }, { targetDate: 'Enter a date.' }],
     ['a priority not on the list', { repository: 'acme/app', title: 'x', priority: 'asap' }, { priority: 'Choose a priority from the list.' }],
+    ['a type not on the list', { repository: 'acme/app', title: 'x', kind: 'epic' }, { kind: 'Choose a type from the list.' }],
     ['a repository not on the GitHub Project', { repository: 'acme/other', title: 'x' }, { repository: 'Choose one of the project’s repositories.' }],
     ['a file that never arrived', { repository: 'acme/app', title: 'x', imageKey }, { image: 'The image did not finish uploading. Attach it again.' }],
     ['a key the server did not give', { repository: 'acme/app', title: 'x', imageKey: 'other/thing.png' }, { image: 'Attach the image again.' }],

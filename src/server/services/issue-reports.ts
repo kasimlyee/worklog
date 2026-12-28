@@ -123,7 +123,11 @@ const reportInput = z.object({
   assignee: z.string().trim().default(''),
   targetDate: z.string().trim().default(''),
   priority: priorityInput,
+  kind: z.enum(['', 'bug', 'feature', 'task'], 'Choose a type from the list.').default(''),
 });
+
+/** BR-58: the organisation issue types Worklog reads as kinds. */
+const issueTypes = { bug: 'Bug', feature: 'Feature', task: 'Task' } as const;
 
 /** Fields only the owner sets: triage stays with the lead; members' reports wait for it. */
 const ownerOnly = ['assignee', 'targetDate', 'priority'] as const;
@@ -138,6 +142,8 @@ export type ReportedIssue = {
   readonly assigned: boolean | null;
   readonly dated: boolean | null;
   readonly prioritised: boolean | null;
+  /** Whether GitHub set the issue type; null when none was chosen. */
+  readonly typed: boolean | null;
 };
 
 async function reporterName(deps: IssueReportDeps, githubUserId: string): Promise<string> {
@@ -189,7 +195,7 @@ export async function reportIssue(
   if (!parsed.ok) {
     return parsed;
   }
-  const { repository, title, description, imageKey, videoKey, assignee, targetDate, priority } = parsed.value;
+  const { repository, title, description, imageKey, videoKey, assignee, targetDate, priority, kind } = parsed.value;
   if (githubUserId !== String(deps.ownerUserId)) {
     const set = ownerOnly.filter((name) => parsed.value[name] !== '');
     if (set.length > 0) {
@@ -224,7 +230,13 @@ export async function reportIssue(
   }
   const link = (key: string): string | null => (key === '' ? null : `${deps.appUrl}/media/${key}`);
   const body = issueReportBody({ description, imageUrl: link(imageKey), videoUrl: link(videoKey), reporter: await reporterName(deps, githubUserId) });
-  const created = await deps.github.createIssue(target, { title, body, ...(login === null ? {} : { assignees: [login] }) });
+  const type = kind === '' ? null : issueTypes[kind];
+  const created = await deps.github.createIssue(target, {
+    title,
+    body,
+    ...(login === null ? {} : { assignees: [login] }),
+    ...(type === null ? {} : { type }),
+  });
   if (!created.ok) {
     return conflict(created.error === 'forbidden' || created.error === 'not_found_or_no_access'
       ? 'Worklog’s GitHub token may not open issues in this repository (it needs Issues: read and write).'
@@ -248,7 +260,8 @@ export async function reportIssue(
     reportedBy: githubUserId,
   });
   const assigned = login === null ? null : created.value.assignees.some((name) => name.toLowerCase() === login.toLowerCase());
-  return ok({ url: created.value.url, onProject: added.ok, assigned, dated, prioritised });
+  const typed = type === null ? null : created.value.type?.toLowerCase() === type.toLowerCase();
+  return ok({ url: created.value.url, onProject: added.ok, assigned, dated, prioritised, typed });
 }
 
 /** BR-63: a 10-minute download URL for a reported file, or null for any other key. */

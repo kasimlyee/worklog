@@ -385,7 +385,7 @@ describe('issues', () => {
     expect(screen.getByRole('heading', { name: 'Not scheduled yet (1)' })).toBeDefined();
     expect(screen.getByRole('link', { name: /Camera zoom/ }).getAttribute('href')).toBe('https://github.com/acme/app/issues/7');
     expect(screen.getByText('needs an assignee and a Target date or Week')).toBeDefined();
-    expect(screen.queryByRole('button', { name: 'Save to GitHub' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expectHeadingOrder();
   });
 
@@ -399,7 +399,8 @@ describe('issues', () => {
     expect(within(form).getByLabelText('Assignee')).toBeDefined();
     expect(within(form).getByLabelText('Target date')).toBeDefined();
     expect(within(form).getByLabelText('Priority')).toBeDefined();
-    expect(within(form).getByRole('button', { name: 'Save to GitHub' })).toBeDefined();
+    expect(within(form).getByRole('button', { name: 'Save' })).toBeDefined();
+    expect(within(screen.getByRole('list', { name: 'Issues not scheduled yet' })).getAllByRole('listitem')).toHaveLength(1);
   });
 
   it('BR-27: the issue form has the required fields', () => {

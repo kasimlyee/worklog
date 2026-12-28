@@ -26,6 +26,8 @@ export type CreatedIssue = {
   readonly url: string;
   /** Who GitHub actually assigned: it drops logins without access to the repository. */
   readonly assignees: readonly string[];
+  /** The issue type GitHub set (it drops one it cannot set), or null. */
+  readonly type: string | null;
 };
 
 export type GitHubClient = {
@@ -43,7 +45,7 @@ export type GitHubClient = {
   /** BR-63: opens an issue (the token needs Issues: write on the repository). */
   readonly createIssue: (
     repository: { readonly owner: string; readonly repo: string },
-    issue: { readonly title: string; readonly body: string; readonly assignees?: readonly string[] },
+    issue: { readonly title: string; readonly body: string; readonly assignees?: readonly string[]; readonly type?: string },
   ) => Promise<Result<CreatedIssue, GitHubErrorCode>>;
   /**
    * BR-63: puts an issue on an organisation's GitHub Project (the token needs Projects: write).
@@ -72,6 +74,7 @@ const createdIssueResponse = z.object({
   number: z.number().int().positive(),
   html_url: z.url(),
   assignees: z.array(z.object({ login: z.string() })).default([]),
+  type: z.object({ name: z.string() }).nullish(),
 });
 
 const projectItemResponse = z.object({ node_id: z.string().min(1) });
@@ -150,7 +153,13 @@ export function createGitHubClient({ fetch: fetchImpl, apiUrl, token, timeoutMs 
       }
       const parsed = createdIssueResponse.safeParse(body.value);
       return parsed.success
-        ? ok({ id: parsed.data.id, number: parsed.data.number, url: parsed.data.html_url, assignees: parsed.data.assignees.map((user) => user.login) })
+        ? ok({
+            id: parsed.data.id,
+            number: parsed.data.number,
+            url: parsed.data.html_url,
+            assignees: parsed.data.assignees.map((user) => user.login),
+            type: parsed.data.type?.name ?? null,
+          })
         : err('invalid_response');
     },
 

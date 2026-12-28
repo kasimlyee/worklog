@@ -110,8 +110,11 @@ type ActionFormProps = {
   readonly children: React.ReactNode;
   /** Accessible name for the form landmark. */
   readonly label: string;
-  /** `row`: field and button on one line — for a table cell or a one-field form. */
-  readonly layout?: 'stack' | 'inline' | 'row';
+  /**
+   * `row`: field and button on one line — for a table cell or a one-field form. `cells`: the
+   * fields, the button and the outcome become cells of the parent's grid (one table row).
+   */
+  readonly layout?: 'stack' | 'inline' | 'row' | 'cells';
   readonly extraActions?: React.ReactNode;
   readonly onKeyDown?: React.KeyboardEventHandler<HTMLFormElement>;
   /** Secondary for a button repeated on every row (Rename). */
@@ -143,6 +146,22 @@ export function ActionForm({
     values: state.status === 'error' ? state.values : null,
     version,
   };
+  if (layout === 'cells') {
+    return (
+      <form action={formAction} aria-label={label} className="contents" data-layout={layout} noValidate onKeyDown={onKeyDown}>
+        <FormContext value={context}>
+          <div className="contents">{children}</div>
+        </FormContext>
+        <div className="flex flex-wrap gap-2">
+          <SubmitButton label={submitLabel} pendingLabel={pendingLabel} variant={submitVariant} />
+          {extraActions}
+        </div>
+        <p className={state.status === 'idle' ? 'visually-hidden' : 'col-span-full text-sm text-muted'} role="status">
+          {state.status === 'error' ? state.message : state.status === 'success' ? (state.message ?? '') : ''}
+        </p>
+      </form>
+    );
+  }
   if (layout === 'row') {
     return (
       <form action={formAction} aria-label={label} className="flex flex-wrap items-start gap-2" data-layout={layout} noValidate onKeyDown={onKeyDown}>
@@ -301,12 +320,13 @@ type SelectFieldProps = {
   /** Label of the empty choice; omit to require a choice. */
   readonly emptyLabel?: string;
   readonly hint?: string;
+  readonly hideLabel?: boolean;
 };
 
-export function SelectField({ name, label, options, defaultValue = '', emptyLabel, hint }: SelectFieldProps): React.JSX.Element {
+export function SelectField({ name, label, options, defaultValue = '', emptyLabel, hint, hideLabel }: SelectFieldProps): React.JSX.Element {
   const field = useField(name);
   return (
-    <FieldShell id={field.id} errorId={field.errorId} label={label} hint={hint} error={field.error} wide={false}>
+    <FieldShell id={field.id} errorId={field.errorId} label={label} hint={hint} error={field.error} wide={false} hideLabel={hideLabel}>
       <select
         key={field.key}
         id={field.id}
