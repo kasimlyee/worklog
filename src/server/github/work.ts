@@ -17,6 +17,10 @@ export type ProjectSnapshot = {
   readonly issues: readonly GitHubIssue[];
 };
 
+export type ItemFieldValue =
+  | { readonly field: string; readonly date: IsoDate }
+  | { readonly field: string; readonly option: string };
+
 export type WorkClient = {
   readonly fetchProject: (owner: string, number: number) => Promise<Result<ProjectSnapshot, GitHubErrorCode>>;
   readonly fetchMergedPullRequests: (
@@ -31,10 +35,11 @@ export type WorkClient = {
   /** BR-61: a repository's current name (GitHub follows renames), or null when it is gone. */
   readonly fetchRepository: (owner: string, repo: string) => Promise<Result<RepoName | null, GitHubErrorCode>>;
   /**
-   * BR-63: sets a date field (by name, e.g. "Target date") on a project item. False when the
-   * project has no date field of that name. The token needs Projects: write.
+   * BR-63: sets fields on a project item: a date field to a date, a single-select field to the
+   * option with that name (names compared without case). Returns the names of the fields set;
+   * a field or option the project lacks is skipped. The token needs Projects: write.
    */
-  readonly setItemDate: (owner: string, number: number, itemId: string, fieldName: string, date: IsoDate) => Promise<Result<boolean, GitHubErrorCode>>;
+  readonly setItemFields: (owner: string, number: number, itemId: string, values: readonly ItemFieldValue[]) => Promise<Result<readonly string[], GitHubErrorCode>>;
 };
 
 type ClientOptions = {
@@ -194,7 +199,12 @@ const projectFieldsQuery = `query($owner: String!, $number: Int!) {
   organization(login: $owner) {
     projectV2(number: $number) {
       id
-      fields(first: 50) { nodes { ... on ProjectV2Field { id name dataType } } }
+      fields(first: 50) {
+        nodes {
+          ... on ProjectV2Field { id name dataType }
+          ... on ProjectV2SingleSelectField { id name dataType options { id name } }
+        }
+      }
     }
   }
 }`;
@@ -205,15 +215,26 @@ const projectFieldsPage = z.object({
       projectV2: z
         .object({
           id: z.string(),
-          fields: z.object({ nodes: z.array(z.object({ id: z.string().optional(), name: z.string().optional(), dataType: z.string().optional() }).nullable()) }),
+          fields: z.object({
+            nodes: z.array(
+              z
+                .object({
+                  id: z.string().optional(),
+                  name: z.string().optional(),
+                  dataType: z.string().optional(),
+                  options: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+                })
+                .nullable(),
+            ),
+          }),
         })
         .nullable(),
     })
     .nullable(),
 });
 
-const setDateMutation = `mutation($project: ID!, $item: ID!, $field: ID!, $date: Date!) {
-  updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: { date: $date } }) {
+const setFieldMutation = `mutation($project: ID!, $item: ID!, $field: ID!, $value: ProjectV2FieldValue!) {
+  updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: $value }) {
     projectV2Item { id }
   }
 }`;
@@ -419,7 +440,7 @@ export function createWorkClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 
       return ok(project.repositories.nodes.map((node) => ({ owner: node.owner.login, repo: node.name })));
     },
 
-    setItemDate: async (owner, number, itemId, fieldName, date) => {
+    setItemFields: async (owner, number, itemId, values) => {
       const answer = await graphql(projectFieldsQuery, { owner, number });
       if (!answer.ok) {
         return answer;
@@ -432,13 +453,27 @@ export function createWorkClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 
       if (project === null || project === undefined) {
         return err('not_found_or_no_access');
       }
-      const wanted = fieldName.trim().toLowerCase();
-      const field = project.fields.nodes.find((node) => node?.dataType === 'DATE' && node.name?.trim().toLowerCase() === wanted);
-      if (field?.id === undefined) {
-        return ok(false);
+      const same = (a: string | undefined, b: string): boolean => a?.trim().toLowerCase() === b.trim().toLowerCase();
+      const set: string[] = [];
+      for (const value of values) {
+        const isDate = 'date' in value;
+        const field = project.fields.nodes.find((node) => node?.dataType === (isDate ? 'DATE' : 'SINGLE_SELECT') && same(node.name, value.field));
+        const optionId = isDate ? undefined : field?.options?.find((option) => same(option.name, value.option))?.id;
+        if (field?.id === undefined || (!isDate && optionId === undefined)) {
+          continue;
+        }
+        const updated = await graphql(setFieldMutation, {
+          project: project.id,
+          item: itemId,
+          field: field.id,
+          value: isDate ? { date: value.date } : { singleSelectOptionId: optionId },
+        });
+        if (!updated.ok) {
+          return updated;
+        }
+        set.push(value.field);
       }
-      const updated = await graphql(setDateMutation, { project: project.id, item: itemId, field: field.id, date });
-      return updated.ok ? ok(true) : updated;
+      return ok(set);
     },
 
     fetchRepository: async (owner, repo) => {

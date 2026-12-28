@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { err, ok } from '#src/lib/result.ts';
 import type { GitHubClient } from '#src/server/github/client.ts';
-import type { WorkClient } from '#src/server/github/work.ts';
+import type { ItemFieldValue, WorkClient } from '#src/server/github/work.ts';
 import { insertMember } from '#src/server/repositories/members.ts';
 import { aPerson, aProject } from '#tests/fixtures/builders.ts';
 import { testDb } from '#tests/setup/test-db.ts';
@@ -17,13 +17,14 @@ type Overrides = {
   readonly createFails?: boolean;
   /** Logins GitHub drops (no access to the repository). */
   readonly dropped?: readonly string[];
-  readonly noDateField?: boolean;
+  /** Project fields GitHub does not have. */
+  readonly missingFields?: readonly string[];
 };
 
 function fakes(overrides: Overrides = {}) {
   const created: { repo: string; title: string; body: string; assignees?: readonly string[] }[] = [];
   const added: { org: string; number: number; issueId: number }[] = [];
-  const dated: { item: string; field: string; date: string }[] = [];
+  const fieldsSet: { item: string; values: readonly ItemFieldValue[] }[] = [];
   const github: GitHubClient = {
     fetchPullRequest: () => Promise.resolve(err('not_found_or_no_access')),
     fetchUser: () => Promise.resolve(err('not_found_or_no_access')),
@@ -44,9 +45,9 @@ function fakes(overrides: Overrides = {}) {
     fetchReleases: () => Promise.resolve(ok([])),
     fetchRepository: () => Promise.resolve(ok(null)),
     fetchProjectRepositories: () => Promise.resolve(ok([{ owner: 'acme', repo: 'app' }, { owner: 'acme', repo: 'api' }])),
-    setItemDate: (_owner, _number, item, field, date) => {
-      dated.push({ item, field, date });
-      return Promise.resolve(ok(overrides.noDateField !== true));
+    setItemFields: (_owner, _number, item, values) => {
+      fieldsSet.push({ item, values });
+      return Promise.resolve(ok(values.map((value) => value.field).filter((field) => !(overrides.missingFields ?? []).includes(field))));
     },
   };
   const stored = overrides.stored ?? {};
@@ -60,7 +61,7 @@ function fakes(overrides: Overrides = {}) {
     db: testDb(), github, work, r2, appUrl: 'https://worklog.example.com', ownerUserId: owner, ownerName: 'Kasim',
     fetch: fetchImpl, now: () => new Date('2026-12-28T10:00:00Z'), newId: () => ids[next++ % ids.length] ?? '',
   };
-  return { deps, created, added, dated };
+  return { deps, created, added, fieldsSet };
 }
 
 const linked = async () => (await aProject(testDb(), { githubOwner: 'acme', githubProjectNumber: 2, githubSince: '2026-12-18' })).id;
@@ -100,7 +101,7 @@ describe('reporting an issue', () => {
 
     const result = await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: ' Save fails ', description: 'Tap save twice.', imageKey, videoKey });
 
-    expect(result).toEqual({ ok: true, value: { url: 'https://github.com/acme/app/issues/12', onProject: true, assigned: null, dated: null } });
+    expect(result).toEqual({ ok: true, value: { url: 'https://github.com/acme/app/issues/12', onProject: true, assigned: null, dated: null, prioritised: null } });
     expect(created).toEqual([{
       repo: 'acme/app',
       title: 'Save fails',
@@ -123,40 +124,57 @@ describe('reporting an issue', () => {
     expect(created).toEqual([{ repo: 'acme/api', title: 'Typo', body: '_Reported by Kasim via Worklog. Files open for signed-in Worklog users._' }]);
   });
 
-  it('BR-63: assigns the issue and sets its Target date, so the sync can copy it', async () => {
-    const { deps, created, dated } = fakes();
+  it('BR-63: the owner assigns the issue and sets its Target date and Priority, so the sync can copy it', async () => {
+    const { deps, created, fieldsSet } = fakes();
     const projectId = await linked();
     await aPerson(testDb(), { name: 'Sam', githubLogin: 'sam-dev' });
 
-    const result = await reportIssue(deps, projectId, String(owner), { repository: 'acme/app', title: 'x', assignee: 'Sam-Dev', targetDate: '2026-12-31' });
+    const result = await reportIssue(deps, projectId, String(owner), { repository: 'acme/app', title: 'x', assignee: 'Sam-Dev', targetDate: '2026-12-31', priority: 'urgent' });
 
-    expect(result).toMatchObject({ ok: true, value: { assigned: true, dated: true } });
+    expect(result).toMatchObject({ ok: true, value: { assigned: true, dated: true, prioritised: true } });
     expect(created[0]?.assignees).toEqual(['sam-dev']);
-    expect(dated).toEqual([{ item: 'PVTI_item', field: 'Target date', date: '2026-12-31' }]);
+    expect(fieldsSet).toEqual([{ item: 'PVTI_item', values: [{ field: 'Target date', date: '2026-12-31' }, { field: 'Priority', option: 'urgent' }] }]);
   });
 
-  it('BR-63: says when GitHub dropped the assignee or the project has no Target date', async () => {
-    const { deps } = fakes({ dropped: ['sam-dev'], noDateField: true });
+  it('BR-63: only the owner assigns, dates or prioritises; a member’s report waits for that', async () => {
+    const { deps, created } = fakes();
     const projectId = await linked();
+    await insertMember(testDb(), { githubUserId: 77, githubLogin: 'sam-dev' });
     await aPerson(testDb(), { name: 'Sam', githubLogin: 'sam-dev' });
 
-    expect(await reportIssue(deps, projectId, String(owner), { repository: 'acme/app', title: 'x', assignee: 'sam-dev', targetDate: '2026-12-31' })).toMatchObject({
-      ok: true, value: { assigned: false, dated: false },
+    expect(await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: 'x', assignee: 'sam-dev', targetDate: '2026-12-31', priority: 'high' })).toEqual({
+      ok: false,
+      error: { code: 'invalid', fieldErrors: { assignee: 'Only the owner sets this.', targetDate: 'Only the owner sets this.', priority: 'Only the owner sets this.' } },
+    });
+    expect(created).toEqual([]);
+    expect(await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: 'x' })).toMatchObject({
+      ok: true, value: { assigned: null, dated: null, prioritised: null },
     });
   });
 
-  it('BR-63: no Target date is set when the issue could not join the GitHub Project', async () => {
-    const { deps, dated } = fakes({ addFails: true });
+  it('BR-63: says when GitHub dropped the assignee or the project lacks a field', async () => {
+    const { deps } = fakes({ dropped: ['sam-dev'], missingFields: ['Target date', 'Priority'] });
+    const projectId = await linked();
+    await aPerson(testDb(), { name: 'Sam', githubLogin: 'sam-dev' });
+
+    expect(
+      await reportIssue(deps, projectId, String(owner), { repository: 'acme/app', title: 'x', assignee: 'sam-dev', targetDate: '2026-12-31', priority: 'low' }),
+    ).toMatchObject({ ok: true, value: { assigned: false, dated: false, prioritised: false } });
+  });
+
+  it('BR-63: no field is set when the issue could not join the GitHub Project', async () => {
+    const { deps, fieldsSet } = fakes({ addFails: true });
 
     expect(await reportIssue(deps, await linked(), String(owner), { repository: 'acme/app', title: 'x', targetDate: '2026-12-31' })).toMatchObject({
       ok: true, value: { onProject: false, dated: false },
     });
-    expect(dated).toEqual([]);
+    expect(fieldsSet).toEqual([]);
   });
 
   it.each([
     ['an assignee who is not a person with a GitHub login', { repository: 'acme/app', title: 'x', assignee: 'stranger' }, { assignee: 'Choose someone from the list.' }],
     ['a Target date that is not a date', { repository: 'acme/app', title: 'x', targetDate: '2026-02-30' }, { targetDate: 'Enter a date.' }],
+    ['a priority not on the list', { repository: 'acme/app', title: 'x', priority: 'asap' }, { priority: 'Choose a priority from the list.' }],
     ['a repository not on the GitHub Project', { repository: 'acme/other', title: 'x' }, { repository: 'Choose one of the project’s repositories.' }],
     ['a file that never arrived', { repository: 'acme/app', title: 'x', imageKey }, { image: 'The image did not finish uploading. Attach it again.' }],
     ['a key the server did not give', { repository: 'acme/app', title: 'x', imageKey: 'other/thing.png' }, { image: 'Attach the image again.' }],

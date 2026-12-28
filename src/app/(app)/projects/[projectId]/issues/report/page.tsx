@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { appIssueReportDeps } from '#src/server/app-context.ts';
 import { requireSession } from '#src/server/auth/next-session.ts';
 import { prepareUploadAction, reportIssueAction } from '#src/server/actions/issue-reports.ts';
-import { getReportForm } from '#src/server/services/issue-reports.ts';
+import { getReportForm, mediaLimits } from '#src/server/services/issue-reports.ts';
 import { EmptyState } from '#src/ui/components/empty-state.tsx';
 import { IssueReportForm } from '#src/ui/components/issue-report-form.tsx';
 import { PageHeader } from '#src/ui/components/page-header.tsx';
@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: 'Report an issue' };
 
 /** BR-63 */
 export default async function ReportIssuePage({ params }: PageProps<'/projects/[projectId]/issues/report'>): Promise<React.JSX.Element> {
-  await requireSession();
+  const session = await requireSession();
   const project = await requireProject((await params).projectId);
   const form = await getReportForm(appIssueReportDeps(), project.id);
   return (
@@ -21,7 +21,8 @@ export default async function ReportIssuePage({ params }: PageProps<'/projects/[
       {form.available ? (
         <IssueReportForm
           repositories={form.repositories.map((name) => ({ value: name, label: name }))}
-          assignees={form.assignees.map((person) => ({ value: person.login, label: `${person.name} (${person.login})` }))}
+          limits={mediaLimits}
+          owner={session.role === 'owner' ? { assignees: form.assignees.map((person) => ({ value: person.login, label: `${person.name} (${person.login})` })) } : null}
           prepare={prepareUploadAction.bind(null, project.id)}
           report={reportIssueAction.bind(null, project.id)}
         />

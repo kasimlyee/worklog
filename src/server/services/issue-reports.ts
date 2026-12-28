@@ -5,11 +5,11 @@ import type { Db } from '#src/server/db/client.ts';
 import { isMediaKey, issueReportBody, mediaKey, mediaProblem, mediaRules, type MediaKind } from '#src/server/domain/issue-report.ts';
 import { repoKey, type RepoName } from '#src/server/domain/github-work.ts';
 import type { GitHubClient } from '#src/server/github/client.ts';
-import type { WorkClient } from '#src/server/github/work.ts';
+import type { ItemFieldValue, WorkClient } from '#src/server/github/work.ts';
 import { insertIssueReport, isReportedMedia } from '#src/server/repositories/issue-reports.ts';
 import { selectMemberName } from '#src/server/repositories/members.ts';
 import { selectPeople, selectProject } from '#src/server/repositories/projects.ts';
-import { parseIsoDate, type IsoDate } from '#src/server/domain/calendar.ts';
+import { parseIsoDate } from '#src/server/domain/calendar.ts';
 import { headObject, presignUrl, type R2Config } from '#src/server/storage/r2.ts';
 import { conflict, invalid, notFound, parseInput, type ServiceResult } from './errors.ts';
 import { isUuid } from './fields.ts';
@@ -78,8 +78,9 @@ async function assignees(db: Db): Promise<readonly Assignee[]> {
   return (await selectPeople(db, false)).flatMap((person) => (person.githubLogin === null ? [] : [{ login: person.githubLogin, name: person.name }]));
 }
 
-/** The project field the sync reads as the deadline (BR-54). */
+/** The project fields the sync reads as the deadline (BR-54) and the priority (BR-37). */
 const targetDateField = 'Target date';
+const priorityField = 'Priority';
 
 const uploadInput = z.object({
   kind: z.enum(['image', 'video']),
@@ -117,13 +118,23 @@ const reportInput = z.object({
   videoKey: z.string().trim().default(''),
   assignee: z.string().trim().default(''),
   targetDate: z.string().trim().default(''),
+  priority: z.enum(['', 'urgent', 'high', 'medium', 'low'], 'Choose a priority from the list.').default(''),
 });
 
+/** Fields only the owner sets: triage stays with the lead; members' reports wait for it. */
+const ownerOnly = ['assignee', 'targetDate', 'priority'] as const;
+
 /**
- * `assigned` and `dated` are null when nothing was asked for, else whether GitHub took it.
- * The sync copies the issue once it has both (BR-54).
+ * `assigned`, `dated` and `prioritised` are null when nothing was asked for, else whether
+ * GitHub took it. The sync copies the issue once it has an assignee and a date (BR-54).
  */
-export type ReportedIssue = { readonly url: string; readonly onProject: boolean; readonly assigned: boolean | null; readonly dated: boolean | null };
+export type ReportedIssue = {
+  readonly url: string;
+  readonly onProject: boolean;
+  readonly assigned: boolean | null;
+  readonly dated: boolean | null;
+  readonly prioritised: boolean | null;
+};
 
 async function reporterName(deps: IssueReportDeps, githubUserId: string): Promise<string> {
   if (githubUserId === String(deps.ownerUserId)) {
@@ -144,10 +155,13 @@ async function uploadProblem(deps: IssueReportDeps, r2: R2Config, kind: MediaKin
   return mediaProblem(kind, stored.contentType, stored.size);
 }
 
-/** Whether the item's Target date was set (false when the project has no such date field). */
-async function setTargetDate(deps: IssueReportDeps, project: LinkedProject, itemId: string, date: IsoDate): Promise<boolean> {
-  const result = await deps.work.setItemDate(project.owner, project.number, itemId, targetDateField, date);
-  return result.ok && result.value;
+/** The project fields set on the item; none when it is not on the project or GitHub refused. */
+async function setFields(deps: IssueReportDeps, project: LinkedProject, itemId: string | null, values: readonly ItemFieldValue[]): Promise<readonly string[]> {
+  if (itemId === null || values.length === 0) {
+    return [];
+  }
+  const result = await deps.work.setItemFields(project.owner, project.number, itemId, values);
+  return result.ok ? result.value : [];
 }
 
 /** BR-63: opens the issue on GitHub and puts it on the project's GitHub Project. */
@@ -171,7 +185,13 @@ export async function reportIssue(
   if (!parsed.ok) {
     return parsed;
   }
-  const { repository, title, description, imageKey, videoKey, assignee, targetDate } = parsed.value;
+  const { repository, title, description, imageKey, videoKey, assignee, targetDate, priority } = parsed.value;
+  if (githubUserId !== String(deps.ownerUserId)) {
+    const set = ownerOnly.filter((name) => parsed.value[name] !== '');
+    if (set.length > 0) {
+      return invalid(Object.fromEntries(set.map((name) => [name, 'Only the owner sets this.'])));
+    }
+  }
   const login = assignee === '' ? null : (await assignees(deps.db)).find((person) => person.login.toLowerCase() === assignee.toLowerCase())?.login;
   if (login === undefined) {
     return invalid({ assignee: 'Choose someone from the list.' });
@@ -207,7 +227,13 @@ export async function reportIssue(
       : gitHubMessage(created.error));
   }
   const added = await deps.github.addIssueToProject(project.owner, project.number, created.value.id);
-  const dated = date === null ? null : added.ok && (await setTargetDate(deps, project, added.value, date));
+  const fields: ItemFieldValue[] = [
+    ...(date === null ? [] : [{ field: targetDateField, date }]),
+    ...(priority === '' ? [] : [{ field: priorityField, option: priority }]),
+  ];
+  const set = await setFields(deps, project, added.ok ? added.value : null, fields);
+  const dated = date === null ? null : set.includes(targetDateField);
+  const prioritised = priority === '' ? null : set.includes(priorityField);
   await insertIssueReport(deps.db, {
     projectId,
     repository: fullName(target),
@@ -218,7 +244,7 @@ export async function reportIssue(
     reportedBy: githubUserId,
   });
   const assigned = login === null ? null : created.value.assignees.some((name) => name.toLowerCase() === login.toLowerCase());
-  return ok({ url: created.value.url, onProject: added.ok, assigned, dated });
+  return ok({ url: created.value.url, onProject: added.ok, assigned, dated, prioritised });
 }
 
 /** BR-63: a 10-minute download URL for a reported file, or null for any other key. */
@@ -229,4 +255,8 @@ export async function mediaDownloadUrl(deps: Pick<IssueReportDeps, 'db' | 'r2' |
   return presignUrl(deps.r2, { method: 'GET', key, expiresSeconds: viewMinutes * 60, now: deps.now() });
 }
 
-export const reportLimits = { image: mediaRules.image.label, video: mediaRules.video.label };
+/** BR-63: the media rules as the form shows and pre-checks them. */
+export const mediaLimits = {
+  image: { accept: Object.keys(mediaRules.image.types), maxBytes: mediaRules.image.maxBytes, label: mediaRules.image.label, formats: 'JPEG, PNG, WebP or GIF' },
+  video: { accept: Object.keys(mediaRules.video.types), maxBytes: mediaRules.video.maxBytes, label: mediaRules.video.label, formats: 'MP4, MOV or WebM' },
+} as const;

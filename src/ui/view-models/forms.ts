@@ -24,4 +24,9 @@ export const idleForm: FormState = { status: 'idle' };
 /** BR-63: where the browser may upload one file, or why it may not. */
 export type UploadTicket = { readonly ok: true; readonly key: string; readonly uploadUrl: string } | { readonly ok: false; readonly message: string };
 
+/** BR-63: what the browser may attach, checked before uploading (the server checks again). */
+export type MediaLimitsVM = Readonly<
+  Record<'image' | 'video', { readonly accept: readonly string[]; readonly maxBytes: number; readonly label: string; readonly formats: string }>
+>;
+
 export type PrepareUpload = (input: { readonly kind: 'image' | 'video'; readonly contentType: string; readonly size: number }) => Promise<UploadTicket>;
