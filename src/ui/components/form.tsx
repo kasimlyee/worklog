@@ -217,11 +217,12 @@ function FieldShell({
   readonly error: string | undefined;
   readonly children: React.ReactNode;
   readonly wide: boolean | undefined;
-  readonly hideLabel?: boolean | undefined;
+  /** `wide`: hidden only on wide screens, where a table header names the column. */
+  readonly hideLabel?: boolean | 'wide' | undefined;
 }): React.JSX.Element {
   return (
     <div className={fieldBox} data-wide={wide === true ? 'true' : undefined}>
-      <label htmlFor={id} className={hideLabel === true ? 'visually-hidden' : undefined}>
+      <label htmlFor={id} className={hideLabel === true ? 'visually-hidden' : hideLabel === 'wide' ? 'text-xs text-muted xl:sr-only' : undefined}>
         {label}
       </label>
       {hint === undefined ? null : (
@@ -262,7 +263,7 @@ type TextFieldProps = {
   readonly max?: string;
   readonly wide?: boolean;
   /** The label is read by screen readers only — when a table header already says it. */
-  readonly hideLabel?: boolean;
+  readonly hideLabel?: boolean | 'wide';
 };
 
 export function TextField({ name, label, defaultValue = '', type = 'text', hint, wide, hideLabel, ...rest }: TextFieldProps): React.JSX.Element {
@@ -320,7 +321,7 @@ type SelectFieldProps = {
   /** Label of the empty choice; omit to require a choice. */
   readonly emptyLabel?: string;
   readonly hint?: string;
-  readonly hideLabel?: boolean;
+  readonly hideLabel?: boolean | 'wide';
 };
 
 export function SelectField({ name, label, options, defaultValue = '', emptyLabel, hint, hideLabel }: SelectFieldProps): React.JSX.Element {

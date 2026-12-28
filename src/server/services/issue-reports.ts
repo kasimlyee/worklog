@@ -8,11 +8,27 @@ import type { GitHubClient } from '#src/server/github/client.ts';
 import type { ItemFieldValue, WorkClient } from '#src/server/github/work.ts';
 import { insertIssueReport, isReportedMedia } from '#src/server/repositories/issue-reports.ts';
 import { selectMemberName } from '#src/server/repositories/members.ts';
-import { selectPeople, selectProject } from '#src/server/repositories/projects.ts';
+import { selectProject } from '#src/server/repositories/projects.ts';
 import { parseIsoDate } from '#src/server/domain/calendar.ts';
 import { headObject, presignUrl, type R2Config } from '#src/server/storage/r2.ts';
 import { conflict, invalid, notFound, parseInput, type ServiceResult } from './errors.ts';
 import { isUuid } from './fields.ts';
+import {
+  assigneeLogin,
+  assignees,
+  fullName,
+  issueTypes,
+  kindInput,
+  noteLinkedParts,
+  openLinkedPart,
+  priorityField,
+  priorityInput,
+  setProjectFields,
+  targetDateField,
+  type Assignee,
+  type GitHubProject,
+  type LinkedPart,
+} from './github-issues.ts';
 import { gitHubMessage } from './pull-requests.ts';
 
 /*
@@ -39,14 +55,11 @@ export type IssueReportDeps = {
 const uploadMinutes = 15;
 const viewMinutes = 10;
 
-/** Someone the issue can be assigned to: a person with a GitHub login. */
-export type Assignee = { readonly login: string; readonly name: string };
-
 export type ReportForm =
   | { readonly available: true; readonly repositories: readonly string[]; readonly assignees: readonly Assignee[] }
   | { readonly available: false; readonly reason: string };
 
-type LinkedProject = { readonly owner: string; readonly number: number };
+type LinkedProject = GitHubProject;
 
 async function linkedProject(db: Db, projectId: string): Promise<LinkedProject | null> {
   const project = isUuid(projectId) ? await selectProject(db, projectId) : undefined;
@@ -55,8 +68,6 @@ async function linkedProject(db: Db, projectId: string): Promise<LinkedProject |
   }
   return { owner: project.githubOwner, number: project.githubProjectNumber };
 }
-
-const fullName = (name: RepoName): string => `${name.owner}/${name.repo}`;
 
 /** What the report form offers: the GitHub Project's repositories, or why it cannot be used. */
 export async function getReportForm(deps: IssueReportDeps, projectId: string): Promise<ReportForm> {
@@ -73,15 +84,6 @@ export async function getReportForm(deps: IssueReportDeps, projectId: string): P
   }
   return { available: true, repositories: repositories.value.map(fullName).sort(), assignees: await assignees(deps.db) };
 }
-
-/** People who can be assigned on GitHub: those with a GitHub login. */
-export async function assignees(db: Db): Promise<readonly Assignee[]> {
-  return (await selectPeople(db, false)).flatMap((person) => (person.githubLogin === null ? [] : [{ login: person.githubLogin, name: person.name }]));
-}
-
-/** The project fields the sync reads as the deadline (BR-54) and the priority (BR-37). */
-export const targetDateField = 'Target date';
-export const priorityField = 'Priority';
 
 const uploadInput = z.object({
   kind: z.enum(['image', 'video']),
@@ -111,9 +113,6 @@ export function prepareUpload(deps: IssueReportDeps, input: unknown): ServiceRes
   return ok({ key, uploadUrl, contentType });
 }
 
-/** An optional priority, as the forms send it. */
-export const priorityInput = z.enum(['', 'urgent', 'high', 'medium', 'low'], 'Choose a priority from the list.').default('');
-
 const reportInput = z.object({
   repository: z.string().trim().min(1, 'Choose a repository.'),
   title: z.string().trim().min(1, 'Enter a title.').max(256, 'A title is at most 256 characters.'),
@@ -123,14 +122,16 @@ const reportInput = z.object({
   assignee: z.string().trim().default(''),
   targetDate: z.string().trim().default(''),
   priority: priorityInput,
-  kind: z.enum(['', 'bug', 'feature', 'task'], 'Choose a type from the list.').default(''),
+  kind: kindInput,
+  /** BR-64: more repositories to open the same work in. */
+  alsoIn: z.array(z.string().trim()).max(10).default([]),
 });
-
-/** BR-58: the organisation issue types Worklog reads as kinds. */
-const issueTypes = { bug: 'Bug', feature: 'Feature', task: 'Task' } as const;
 
 /** Fields only the owner sets: triage stays with the lead; members' reports wait for it. */
 const ownerOnly = ['assignee', 'targetDate', 'priority'] as const;
+
+/** BR-64: the assignee for an extra repository is sent as `alsoAssignee:<owner/repo>`. */
+const alsoAssigneeField = (repository: string): string => `alsoAssignee:${repository}`;
 
 /**
  * `assigned`, `dated` and `prioritised` are null when nothing was asked for, else whether
@@ -144,6 +145,8 @@ export type ReportedIssue = {
   readonly prioritised: boolean | null;
   /** Whether GitHub set the issue type; null when none was chosen. */
   readonly typed: boolean | null;
+  /** BR-64: the same work opened in the other chosen repositories. */
+  readonly parts: readonly LinkedPart[];
 };
 
 async function reporterName(deps: IssueReportDeps, githubUserId: string): Promise<string> {
@@ -165,14 +168,6 @@ async function uploadProblem(deps: IssueReportDeps, r2: R2Config, kind: MediaKin
   return mediaProblem(kind, stored.contentType, stored.size);
 }
 
-/** The project fields set on the item; none when it is not on the project or GitHub refused. */
-async function setFields(deps: IssueReportDeps, project: LinkedProject, itemId: string | null, values: readonly ItemFieldValue[]): Promise<readonly string[]> {
-  if (itemId === null || values.length === 0) {
-    return [];
-  }
-  const result = await deps.work.setItemFields(project.owner, project.number, itemId, values);
-  return result.ok ? result.value : [];
-}
 
 /** BR-63: opens the issue on GitHub and puts it on the project's GitHub Project. */
 export async function reportIssue(
@@ -195,14 +190,22 @@ export async function reportIssue(
   if (!parsed.ok) {
     return parsed;
   }
-  const { repository, title, description, imageKey, videoKey, assignee, targetDate, priority, kind } = parsed.value;
+  const { repository, title, description, imageKey, videoKey, assignee, targetDate, priority, kind, alsoIn } = parsed.value;
+  const raw: Readonly<Record<string, unknown>> = typeof input === 'object' && input !== null ? { ...input } : {};
+  const alsoAssignee = (name: string): string => {
+    const value = raw[alsoAssigneeField(name)];
+    return typeof value === 'string' ? value.trim() : '';
+  };
   if (githubUserId !== String(deps.ownerUserId)) {
     const set = ownerOnly.filter((name) => parsed.value[name] !== '');
     if (set.length > 0) {
       return invalid(Object.fromEntries(set.map((name) => [name, 'Only the owner sets this.'])));
     }
+    if (alsoIn.some((name) => alsoAssignee(name) !== '')) {
+      return invalid({ alsoIn: 'Only the owner assigns the other parts.' });
+    }
   }
-  const login = assignee === '' ? null : (await assignees(deps.db)).find((person) => person.login.toLowerCase() === assignee.toLowerCase())?.login;
+  const login = await assigneeLogin(deps.db, assignee);
   if (login === undefined) {
     return invalid({ assignee: 'Choose someone from the list.' });
   }
@@ -217,6 +220,21 @@ export async function reportIssue(
   const target = repositories.value.find((name) => repoKey(name) === repository.toLowerCase());
   if (target === undefined) {
     return invalid({ repository: 'Choose one of the project’s repositories.' });
+  }
+  const extras: { readonly target: RepoName; readonly assignee: string | null }[] = [];
+  for (const name of alsoIn) {
+    const other = repositories.value.find((candidate) => repoKey(candidate) === name.toLowerCase());
+    if (other === undefined) {
+      return invalid({ alsoIn: 'Choose the project’s repositories.' });
+    }
+    if (repoKey(other) === repoKey(target) || extras.some((extra) => repoKey(extra.target) === repoKey(other))) {
+      continue;
+    }
+    const otherLogin = await assigneeLogin(deps.db, alsoAssignee(name));
+    if (otherLogin === undefined) {
+      return invalid({ alsoIn: `Choose someone from the list for ${fullName(other)}.` });
+    }
+    extras.push({ target: other, assignee: otherLogin });
   }
   const errors: Record<string, string> = {};
   for (const [kind, key] of [['image', imageKey], ['video', videoKey]] as const) {
@@ -247,7 +265,7 @@ export async function reportIssue(
     ...(date === null ? [] : [{ field: targetDateField, date }]),
     ...(priority === '' ? [] : [{ field: priorityField, option: priority }]),
   ];
-  const set = await setFields(deps, project, added.ok ? added.value : null, fields);
+  const set = await setProjectFields(deps.work, project, added.ok ? added.value : null, fields);
   const dated = date === null ? null : set.includes(targetDateField);
   const prioritised = priority === '' ? null : set.includes(priorityField);
   await insertIssueReport(deps.db, {
@@ -261,7 +279,12 @@ export async function reportIssue(
   });
   const assigned = login === null ? null : created.value.assignees.some((name) => name.toLowerCase() === login.toLowerCase());
   const typed = type === null ? null : created.value.type?.toLowerCase() === type.toLowerCase();
-  return ok({ url: created.value.url, onProject: added.ok, assigned, dated, prioritised, typed });
+  const parts: LinkedPart[] = [];
+  for (const extra of extras) {
+    parts.push(await openLinkedPart(deps, project, extra, { url: created.value.url, title, body, type: created.value.type ?? type }, fields));
+  }
+  await noteLinkedParts(deps.github, { owner: target.owner, repo: target.repo, number: created.value.number }, parts);
+  return ok({ url: created.value.url, onProject: added.ok, assigned, dated, prioritised, typed, parts });
 }
 
 /** BR-63: a 10-minute download URL for a reported file, or null for any other key. */

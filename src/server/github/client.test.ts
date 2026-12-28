@@ -128,4 +128,24 @@ describe('GitHub client', () => {
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ type: 'Issue', id: 9001 }) }),
     );
   });
+
+  it('BR-64: comments on an issue', async () => {
+    const { client, fetchMock } = clientReturning(Response.json({ id: 5 }, { status: 201 }));
+
+    expect(await client.addComment({ owner: 'acme', repo: 'app' }, 7, 'Also opened in: x')).toEqual({ ok: true, value: null });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.github.com/repos/acme/app/issues/7/comments',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ body: 'Also opened in: x' }) }),
+    );
+  });
+
+  it('BR-64: sets an issue type with PATCH and returns the type GitHub kept', async () => {
+    const { client, fetchMock } = clientReturning(Response.json({ number: 41, type: { name: 'Bug' } }));
+
+    expect(await client.setIssueType({ owner: 'acme', repo: 'api' }, 41, 'Bug')).toEqual({ ok: true, value: 'Bug' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.github.com/repos/acme/api/issues/41',
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ type: 'Bug' }) }),
+    );
+  });
 });

@@ -1,12 +1,13 @@
 import type { Metadata } from 'next';
-import { appDatabase, appToday } from '#src/server/app-context.ts';
+import { appDatabase, appToday, appWaitingIssueDeps } from '#src/server/app-context.ts';
 import { planIssueTodayAction } from '#src/server/actions/plans.ts';
 import { isWorkingDay } from '#src/server/domain/calendar.ts';
 import { requireSession } from '#src/server/auth/next-session.ts';
 import { arrangeIssues, toIssueVM, toWaitingVM } from '#src/server/mappers/view-models.ts';
 import { getGithubSettings } from '#src/server/services/github-sync.ts';
-import { assignees } from '#src/server/services/issue-reports.ts';
+import { assignees } from '#src/server/services/github-issues.ts';
 import { scheduleWaitingIssueAction } from '#src/server/actions/waiting-issues.ts';
+import { waitingRepositories } from '#src/server/services/waiting-issues.ts';
 import { issuePriorities, listIssues } from '#src/server/services/issues.ts';
 import type { IssuePriority } from '#src/server/db/types.ts';
 import { IssuesScreen } from '#src/ui/components/issue-screens.tsx';
@@ -27,18 +28,22 @@ export default async function IssuesPage({ params, searchParams }: PageProps<'/p
   const sortBy = param(query, 'sort') === 'priority' ? 'priority' : 'deadline';
   const issues = arrangeIssues(await listIssues(appDatabase(), project.id, appToday()), { priority, sortBy }).map(toIssueVM);
   const github = await getGithubSettings(appDatabase(), project.id);
-  const people = session.role === 'owner' ? await assignees(appDatabase()) : [];
+  const owner = session.role === 'owner';
+  const people = owner ? await assignees(appDatabase()) : [];
+  const waiting = github === null ? [] : toWaitingVM(github);
+  const repositories = owner && waiting.length > 0 ? await waitingRepositories(appWaitingIssueDeps(), project.id) : [];
   return (
     <IssuesScreen
       projectId={project.id}
       open={issues.filter((issue) => issue.status !== 'resolved')}
       resolved={issues.filter((issue) => issue.status === 'resolved')}
       controls={{ priority: priority ?? '', sortBy }}
-      waiting={github === null ? [] : toWaitingVM(github)}
-      {...(session.role === 'owner'
+      waiting={waiting}
+      {...(owner
         ? {
             schedule: {
               assignees: people.map((person) => ({ value: person.login, label: `${person.name} (${person.login})` })),
+              repositories,
               save: scheduleWaitingIssueAction.bind(null, project.id),
             },
           }

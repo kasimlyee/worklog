@@ -67,6 +67,8 @@ Setting it up:
 
 *Issues → Not scheduled yet* lets the owner assign a waiting issue and set its Target date and Priority; Worklog writes them to GitHub and syncs the project at once (BR-54).
 
+Work that spans repositories (BR-64): the report form's **Also open in** opens a linked issue in each ticked repository, and *Not scheduled yet* can open one in another repository or **move** the issue there (GitHub's transfer, within the organisation). Each part has its own assignee, carries the same title, text, type, Target date and Priority, and names the first issue; the first issue gets a comment listing the parts. A move needs Issues: read and write on both repositories.
+
 The Members page lists the allowed organisations' members to invite (BR-62); for that the token needs organisation **Members: read**.
 
 Files uploaded for a report that was never sent stay in the bucket; an R2 lifecycle rule on the `reports/` prefix can delete them.

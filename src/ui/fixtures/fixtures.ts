@@ -636,7 +636,7 @@ export const linkedSettings: SettingsVM = {
     since: '2026-11-02',
     isLinked: true,
     lastRun: { when: '10 Nov, 09:30', outcome: 'ok', summary: '2 issues added, 1 log entries added, 1 waiting', error: '' },
-    waiting: [{ url: 'https://github.com/acme/app/issues/7', title: 'Offline mode', missing: 'an assignee and a Target date or Week' }],
+    waiting: [{ url: 'https://github.com/acme/app/issues/7', title: 'Offline mode', missing: 'an assignee and a Target date or Week', repository: 'acme/app' }],
   },
 };
 

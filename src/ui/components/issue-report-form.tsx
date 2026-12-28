@@ -173,6 +173,55 @@ function MediaPicker({
   );
 }
 
+/** BR-64: the other repositories the same work is opened in, each with its own assignee (owner only). */
+function AlsoOpenIn({ repositories, assignees }: { readonly repositories: readonly Option[]; readonly assignees: readonly Option[] | null }): React.JSX.Element | null {
+  const field = useFormField('alsoIn');
+  if (repositories.length < 2) {
+    return null;
+  }
+  const echoed = field.echoed;
+  const ticked = new Set(echoed === undefined ? [] : typeof echoed === 'string' ? [echoed] : echoed);
+  return (
+    <fieldset id={field.id} className="grid content-start gap-1.5 col-span-full" aria-invalid={field.error === undefined ? undefined : true} aria-describedby={field.error === undefined ? undefined : field.errorId}>
+      <legend>Also open in (optional)</legend>
+      <p className="text-xs text-muted">For work that needs more than one repository: each one gets its own linked issue{assignees === null ? '' : ', with its own assignee'}. The one chosen above is skipped.</p>
+      <div className="grid gap-1" key={field.key}>
+        {repositories.map((repository) => (
+          <AlsoOpenInRow key={repository.value} repository={repository} assignees={assignees} ticked={ticked.has(repository.value)} />
+        ))}
+      </div>
+      {field.error === undefined ? null : (
+        <p id={field.errorId} className="text-sm font-semibold text-danger-fg">
+          {field.error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+function AlsoOpenInRow({ repository, assignees, ticked }: { readonly repository: Option; readonly assignees: readonly Option[] | null; readonly ticked: boolean }): React.JSX.Element {
+  const assignee = useFormField(`alsoAssignee:${repository.value}`);
+  const chosen = typeof assignee.echoed === 'string' ? assignee.echoed : '';
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <label className="inline-flex min-h-8 min-w-48 items-center gap-2 text-base font-normal">
+        <input type="checkbox" name="alsoIn" value={repository.value} defaultChecked={ticked} />
+        <span>{repository.label}</span>
+      </label>
+      {assignees === null ? null : (
+        <select key={assignee.key} name={`alsoAssignee:${repository.value}`} aria-label={`Assignee in ${repository.label}`} defaultValue={chosen}>
+          <option value="">No one yet</option>
+          {assignees.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+}
+
 export function IssueReportForm({
   repositories,
   limits,
@@ -246,6 +295,7 @@ export function IssueReportForm({
         emptyLabel="Not set"
       />
       <TextAreaField name="description" label="Description (optional)" maxLength={10000} />
+      <AlsoOpenIn repositories={repositories} assignees={owner?.assignees ?? null} />
       {owner === null ? null : (
         <>
           <SelectField name="assignee" label="Assignee (optional)" options={owner.assignees} emptyLabel="No one yet" />

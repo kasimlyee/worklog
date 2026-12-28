@@ -25,7 +25,8 @@ const priorityOptions = [
 ] as const;
 
 /** BR-54: Issue | Assignee | Target date | Priority | Save. */
-const waitingColumns = 'md:grid-cols-[minmax(0,1fr)_12rem_10rem_8rem_5rem]';
+// Wide screens: one line per issue. Medium: the issue, then its fields three to a line.
+const waitingColumns = 'md:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_9.5rem_10rem_9rem_6.5rem_10rem_4.5rem]';
 
 /** BR-37: filter by priority and sort by priority or deadline — a GET form, no JavaScript. */
 function IssueControls({ projectId, controls }: { readonly projectId: string; readonly controls: IssueListControls }): React.JSX.Element {
@@ -74,7 +75,7 @@ export function IssuesScreen({
   /** BR-54: open GitHub issues the sync has not copied yet. */
   readonly waiting?: readonly WaitingIssueVM[];
   /** BR-54: the owner schedules them from here; absent for members. */
-  readonly schedule?: { readonly assignees: readonly Option[]; readonly save: FormAction };
+  readonly schedule?: { readonly assignees: readonly Option[]; readonly repositories: readonly string[]; readonly save: FormAction };
   /** BR-38: absent at the weekend. */
   readonly planToday?: PlainAction;
 }): React.JSX.Element {
@@ -102,26 +103,45 @@ export function IssuesScreen({
           {/* One row per issue; on wide screens the owner's fields line up as columns. */}
           <div className="text-sm" role="list" aria-label="Issues not scheduled yet">
             {schedule === undefined ? null : (
-              <div aria-hidden="true" className={`hidden gap-2 border-b border-line pb-1 text-xs font-semibold uppercase text-muted md:grid ${waitingColumns}`}>
+              <div aria-hidden="true" className={`hidden gap-2 border-b border-line pb-1 text-xs font-semibold uppercase text-muted xl:grid ${waitingColumns}`}>
                 <span>Issue</span>
+                <span>Repository</span>
                 <span>Assignee</span>
                 <span>Target date</span>
                 <span>Priority</span>
+                <span>Also open in</span>
                 <span />
               </div>
             )}
             {waiting.map((item) => (
               <div key={item.url} role="listitem" className={`grid items-start gap-2 border-b border-line py-2 ${schedule === undefined ? '' : waitingColumns}`}>
-                <div className="min-w-0">
+                <div className={schedule === undefined ? 'min-w-0' : 'min-w-0 md:col-span-full xl:col-span-1'}>
                   <ExternalLink href={item.url}>{item.title}</ExternalLink>
                   <div className="text-xs text-muted">needs {item.missing}</div>
                 </div>
                 {schedule === undefined ? null : (
                   <ActionForm action={schedule.save} submitLabel="Save" pendingLabel="Saving…" label={`Schedule ${item.title}`} layout="cells" submitVariant="secondary">
                     <HiddenField name="url" value={item.url} />
-                    <SelectField name="assignee" label="Assignee" hideLabel options={schedule.assignees} emptyLabel="Keep" />
-                    <TextField name="targetDate" label="Target date" hideLabel type="date" />
-                    <SelectField name="priority" label="Priority" hideLabel options={priorityOptions} emptyLabel="Keep" />
+                    <SelectField
+                      name="repository"
+                      label="Repository (change to move)"
+                      hideLabel="wide"
+                      options={repositoryOptions(schedule.repositories, item.repository)}
+                      defaultValue={item.repository}
+                    />
+                    <SelectField name="assignee" label="Assignee" hideLabel="wide" options={schedule.assignees} emptyLabel="Keep" />
+                    <TextField name="targetDate" label="Target date" hideLabel="wide" type="date" />
+                    <SelectField name="priority" label="Priority" hideLabel="wide" options={priorityOptions} emptyLabel="Keep" />
+                    <div className="grid content-start gap-1">
+                      <SelectField
+                        name="alsoRepository"
+                        label="Also open in"
+                        hideLabel="wide"
+                        options={repositoryOptions(schedule.repositories, null).filter((option) => option.value !== item.repository)}
+                        emptyLabel="Nowhere else"
+                      />
+                      <SelectField name="alsoAssignee" label="Assignee there" hideLabel="wide" options={schedule.assignees} emptyLabel="No one there" />
+                    </div>
                   </ActionForm>
                 )}
               </div>
@@ -253,4 +273,10 @@ export function IssueScreen({
       </Section>
     </div>
   );
+}
+
+/** BR-64: the project's repositories, always including the issue's own (as "owner/repo" labels shortened to the name). */
+function repositoryOptions(repositories: readonly string[], current: string | null): readonly Option[] {
+  const names = current === null || repositories.includes(current) ? repositories : [current, ...repositories];
+  return names.map((name) => ({ value: name, label: name.split('/')[1] ?? name }));
 }

@@ -24,7 +24,8 @@ export type GithubSettingsVM = {
 };
 
 /** BR-54: an open GitHub issue not copied yet, and what it lacks. */
-export type WaitingIssueVM = { readonly url: string; readonly title: string; readonly missing: string };
+/** `repository`: owner/repo, read from the issue's address. */
+export type WaitingIssueVM = { readonly url: string; readonly title: string; readonly missing: string; readonly repository: string };
 
 export type PersonVM = { readonly id: string; readonly name: string; readonly githubLogin: string; readonly isArchived: boolean };
 

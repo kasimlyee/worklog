@@ -15,6 +15,8 @@ function github(result: Awaited<ReturnType<GitHubClient['fetchPullRequest']>>): 
   return { fetchPullRequest: vi.fn(() => Promise.resolve(result)), fetchUser: () => Promise.resolve(err('not_found_or_no_access')), listOrgMembers: () => Promise.resolve(ok([])), addAssignees: () => Promise.resolve(ok([])),
     createIssue: () => Promise.resolve(err('forbidden')),
     addIssueToProject: () => Promise.resolve(err('forbidden')),
+    addComment: () => Promise.resolve(err('forbidden')),
+    setIssueType: () => Promise.resolve(err('forbidden')),
   };
 }
 

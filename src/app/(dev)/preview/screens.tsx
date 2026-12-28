@@ -48,10 +48,10 @@ export const screens: Readonly<Record<string, Preview>> = {
         open={f.issues.slice(0, 2)}
         resolved={[]}
         waiting={[
-          { url: 'https://github.com/acme/app/issues/7', title: 'Marketing Roofs on Nestly', missing: 'an assignee and a Target date or Week' },
-          { url: 'https://github.com/acme/app/issues/8', title: 'Search under tours redirects to Explore instead of keeping the tour results until the client clears them', missing: 'a Target date or Week' },
+          { url: 'https://github.com/acme/app/issues/7', title: 'Marketing Roofs on Nestly', missing: 'an assignee and a Target date or Week', repository: 'acme/app' },
+          { url: 'https://github.com/acme/app/issues/8', title: 'Search under tours redirects to Explore instead of keeping the tour results until the client clears them', missing: 'a Target date or Week', repository: 'acme/app' },
         ]}
-        schedule={{ assignees: [{ value: 'sam-dev', label: 'Sam (sam-dev)' }], save: form }}
+        schedule={{ assignees: [{ value: 'sam-dev', label: 'Sam (sam-dev)' }], repositories: ['acme/api', 'acme/app', 'acme/brokers'], save: form }}
       />
     ),
   },

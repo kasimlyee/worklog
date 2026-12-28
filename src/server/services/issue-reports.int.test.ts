@@ -27,6 +27,7 @@ function fakes(overrides: Overrides = {}) {
   const created: { repo: string; title: string; body: string; assignees?: readonly string[]; type?: string }[] = [];
   const added: { org: string; number: number; issueId: number }[] = [];
   const fieldsSet: { item: string; values: readonly ItemFieldValue[] }[] = [];
+  const comments: { issue: string; body: string }[] = [];
   const github: GitHubClient = {
     fetchPullRequest: () => Promise.resolve(err('not_found_or_no_access')),
     fetchUser: () => Promise.resolve(err('not_found_or_no_access')),
@@ -35,12 +36,17 @@ function fakes(overrides: Overrides = {}) {
     createIssue: (repository, issue) => {
       created.push({ repo: `${repository.owner}/${repository.repo}`, ...issue });
       const assignees = (issue.assignees ?? []).filter((login) => !(overrides.dropped ?? []).includes(login));
-      return Promise.resolve(overrides.createFails === true ? err('forbidden') : ok({ id: 9001, number: 12, url: 'https://github.com/acme/app/issues/12', assignees, type: overrides.dropType === true ? null : (issue.type ?? null) }));
+      return Promise.resolve(overrides.createFails === true ? err('forbidden') : ok({ id: 9000 + created.length, number: 12, url: `https://github.com/${repository.owner}/${repository.repo}/issues/12`, assignees, type: overrides.dropType === true ? null : (issue.type ?? null) }));
     },
     addIssueToProject: (org, number, issueId) => {
       added.push({ org, number, issueId });
       return Promise.resolve(overrides.addFails === true ? err('forbidden') : ok('PVTI_item'));
     },
+    addComment: (repository, number, body) => {
+      comments.push({ issue: `${repository.owner}/${repository.repo}#${String(number)}`, body });
+      return Promise.resolve(ok(null));
+    },
+    setIssueType: () => Promise.resolve(err('forbidden')),
   };
   const work: WorkClient = {
     fetchProject: () => Promise.resolve(err('not_found_or_no_access')),
@@ -53,6 +59,8 @@ function fakes(overrides: Overrides = {}) {
       fieldsSet.push({ item, values });
       return Promise.resolve(ok(values.map((value) => value.field).filter((field) => !(overrides.missingFields ?? []).includes(field))));
     },
+    fetchIssue: () => Promise.resolve(ok(null)),
+    transferIssue: () => Promise.resolve(err('forbidden')),
   };
   const stored = overrides.stored ?? {};
   const fetchImpl = vi.fn((input: string | URL | Request) => {
@@ -65,7 +73,7 @@ function fakes(overrides: Overrides = {}) {
     db: testDb(), github, work, r2, appUrl: 'https://worklog.example.com', ownerUserId: owner, ownerName: 'Kasim',
     fetch: fetchImpl, now: () => new Date('2026-12-28T10:00:00Z'), newId: () => ids[next++ % ids.length] ?? '',
   };
-  return { deps, created, added, fieldsSet };
+  return { deps, created, added, fieldsSet, comments };
 }
 
 const linked = async () => (await aProject(testDb(), { githubOwner: 'acme', githubProjectNumber: 2, githubSince: '2026-12-18' })).id;
@@ -105,7 +113,7 @@ describe('reporting an issue', () => {
 
     const result = await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: ' Save fails ', description: 'Tap save twice.', imageKey, videoKey });
 
-    expect(result).toEqual({ ok: true, value: { url: 'https://github.com/acme/app/issues/12', onProject: true, assigned: null, dated: null, prioritised: null, typed: null } });
+    expect(result).toEqual({ ok: true, value: { url: 'https://github.com/acme/app/issues/12', onProject: true, assigned: null, dated: null, prioritised: null, typed: null, parts: [] } });
     expect(created).toEqual([{
       repo: 'acme/app',
       title: 'Save fails',
@@ -153,6 +161,45 @@ describe('reporting an issue', () => {
     expect(created).toEqual([]);
     expect(await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: 'x' })).toMatchObject({
       ok: true, value: { assigned: null, dated: null, prioritised: null },
+    });
+  });
+
+  it('BR-64: opens a linked part in each other repository ticked, with its own assignee, and notes them on the first', async () => {
+    const { deps, created, fieldsSet, comments } = fakes();
+    const projectId = await linked();
+    await aPerson(testDb(), { name: 'Sam', githubLogin: 'sam-dev' });
+    await aPerson(testDb(), { name: 'Joy', githubLogin: 'joy-api' });
+
+    const result = await reportIssue(deps, projectId, String(owner), {
+      repository: 'acme/app', title: 'Book a broker', description: 'Both sides.', kind: 'feature', assignee: 'sam-dev', targetDate: '2026-12-31',
+      alsoIn: ['acme/api', 'acme/app', 'acme/api'], 'alsoAssignee:acme/api': 'joy-api',
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      value: { url: 'https://github.com/acme/app/issues/12', parts: [{ repository: 'acme/api', url: 'https://github.com/acme/api/issues/12', assigned: true, onProject: true }] },
+    });
+    expect(created.map((issue) => [issue.repo, issue.assignees, issue.type])).toEqual([['acme/app', ['sam-dev'], 'Feature'], ['acme/api', ['joy-api'], 'Feature']]);
+    expect(created[1]?.body).toMatch(/_Part of the same work as https:\/\/github\.com\/acme\/app\/issues\/12\._$/);
+    expect(fieldsSet).toHaveLength(2);
+    expect(comments).toEqual([{ issue: 'acme/app#12', body: 'Also opened in: https://github.com/acme/api/issues/12' }]);
+  });
+
+  it('BR-64: a member may tick other repositories but not assign them; unknown repositories are refused', async () => {
+    const { deps, created } = fakes();
+    const projectId = await linked();
+    await insertMember(testDb(), { githubUserId: 77, githubLogin: 'sam-dev' });
+    await aPerson(testDb(), { name: 'Sam', githubLogin: 'sam-dev' });
+
+    expect(await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: 'x', alsoIn: ['acme/api'], 'alsoAssignee:acme/api': 'sam-dev' })).toEqual({
+      ok: false, error: { code: 'invalid', fieldErrors: { alsoIn: 'Only the owner assigns the other parts.' } },
+    });
+    expect(await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: 'x', alsoIn: ['acme/other'] })).toEqual({
+      ok: false, error: { code: 'invalid', fieldErrors: { alsoIn: 'Choose the project’s repositories.' } },
+    });
+    expect(created).toEqual([]);
+    expect(await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: 'x', alsoIn: ['acme/api'] })).toMatchObject({
+      ok: true, value: { parts: [{ repository: 'acme/api', assigned: null }] },
     });
   });
 

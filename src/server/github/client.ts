@@ -30,6 +30,8 @@ export type CreatedIssue = {
   readonly type: string | null;
 };
 
+type RepoRef = { readonly owner: string; readonly repo: string };
+
 export type GitHubClient = {
   readonly fetchPullRequest: (ref: PrRef) => Promise<Result<PullRequestData, GitHubErrorCode>>;
   /** BR-62: a GitHub account by its login, for an invite. */
@@ -40,6 +42,10 @@ export type GitHubClient = {
     number: number,
     logins: readonly string[],
   ) => Promise<Result<readonly string[], GitHubErrorCode>>;
+  /** BR-64: comments on an issue (the token needs Issues: write). */
+  readonly addComment: (repository: RepoRef, number: number, body: string) => Promise<Result<null, GitHubErrorCode>>;
+  /** BR-64: sets an issue's type by name; returns the type GitHub kept, or null. */
+  readonly setIssueType: (repository: RepoRef, number: number, type: string) => Promise<Result<string | null, GitHubErrorCode>>;
   /** BR-62: an organisation's members (the token needs organisation Members: read). */
   readonly listOrgMembers: (org: string) => Promise<Result<readonly GitHubAccount[], GitHubErrorCode>>;
   /** BR-63: opens an issue (the token needs Issues: write on the repository). */
@@ -81,6 +87,8 @@ const projectItemResponse = z.object({ node_id: z.string().min(1) });
 
 const assigneesResponse = z.object({ assignees: z.array(z.object({ login: z.string() })) });
 
+const issueTypeResponse = z.object({ type: z.object({ name: z.string() }).nullish() });
+
 // Avatars are shown only from GitHub's avatar host, the one the CSP allows.
 const avatarUrl = z
   .string()
@@ -118,11 +126,11 @@ function statusError(response: Response): GitHubErrorCode {
 
 /** docs/02 §8: one GET per PR, validated; `fetch` is injected so tests never call GitHub. */
 export function createGitHubClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 5000 }: ClientOptions): GitHubClient {
-  async function getJson(path: string, post?: unknown): Promise<Result<unknown, GitHubErrorCode>> {
+  async function getJson(path: string, post?: unknown, method: 'POST' | 'PATCH' = 'POST'): Promise<Result<unknown, GitHubErrorCode>> {
     let response: Response;
     try {
       response = await fetchImpl(`${apiUrl}${path}`, {
-        ...(post === undefined ? {} : { method: 'POST', body: JSON.stringify(post) }),
+        ...(post === undefined ? {} : { method, body: JSON.stringify(post) }),
         headers: {
           Accept: 'application/vnd.github+json',
           Authorization: `Bearer ${token}`,
@@ -192,6 +200,20 @@ export function createGitHubClient({ fetch: fetchImpl, apiUrl, token, timeoutMs 
       }
       const parsed = assigneesResponse.safeParse(body.value);
       return parsed.success ? ok(parsed.data.assignees.map((user) => user.login)) : err('invalid_response');
+    },
+
+    addComment: async ({ owner, repo }, number, text) => {
+      const body = await getJson(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${String(number)}/comments`, { body: text });
+      return body.ok ? ok(null) : body;
+    },
+
+    setIssueType: async ({ owner, repo }, number, type) => {
+      const body = await getJson(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${String(number)}`, { type }, 'PATCH');
+      if (!body.ok) {
+        return body;
+      }
+      const parsed = issueTypeResponse.safeParse(body.value);
+      return parsed.success ? ok(parsed.data.type?.name ?? null) : err('invalid_response');
     },
 
     listOrgMembers: async (org) => {

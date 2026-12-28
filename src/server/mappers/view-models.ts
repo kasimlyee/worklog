@@ -500,7 +500,12 @@ export function toGithubSettingsVM(settings: GithubSettings, timeZone: string): 
 
 /** BR-54: the open GitHub issues the last sync could not copy yet. */
 export function toWaitingVM(settings: Pick<GithubSettings, 'lastRun'>): readonly WaitingIssueVM[] {
-  return (settings.lastRun?.waiting ?? []).map((item) => ({ url: item.url, title: item.title, missing: item.missing.join(' and ') }));
+  return (settings.lastRun?.waiting ?? []).map((item) => ({
+    url: item.url,
+    title: item.title,
+    missing: item.missing.join(' and '),
+    repository: new URL(item.url).pathname.split('/').slice(1, 3).join('/'),
+  }));
 }
 
 /** BR-62 */

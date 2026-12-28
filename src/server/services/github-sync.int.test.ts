@@ -66,6 +66,8 @@ function fakeWork(
   return {
     fetchProjectRepositories: () => Promise.resolve(ok([{ owner: 'acme', repo: 'app' }])),
     setItemFields: () => Promise.resolve(ok([])),
+    fetchIssue: () => Promise.resolve(ok(null)),
+    transferIssue: () => Promise.resolve(err('forbidden')),
     findProjectItem: () => Promise.resolve(ok(null)),
     fetchRepository: (owner: string, repo: string) => {
       lookups.push(`${owner}/${repo}`);

@@ -379,7 +379,7 @@ describe('issues', () => {
   });
 
   it('BR-54: lists open GitHub issues not copied yet, with what each lacks', () => {
-    const waiting = [{ url: 'https://github.com/acme/app/issues/7', title: 'Camera zoom', missing: 'an assignee and a Target date or Week' }];
+    const waiting = [{ url: 'https://github.com/acme/app/issues/7', title: 'Camera zoom', missing: 'an assignee and a Target date or Week', repository: 'acme/app' }];
     render(<IssuesScreen projectId={f.projectId} open={[]} resolved={[]} waiting={waiting} />);
 
     expect(screen.getByRole('heading', { name: 'Not scheduled yet (1)' })).toBeDefined();
@@ -390,8 +390,8 @@ describe('issues', () => {
   });
 
   it('BR-54: the owner sets a waiting issue’s assignee, Target date and Priority from the list', () => {
-    const waiting = [{ url: 'https://github.com/acme/app/issues/7', title: 'Camera zoom', missing: 'an assignee' }];
-    const schedule = { assignees: [{ value: 'sam-dev', label: 'Sam (sam-dev)' }], save: formAction };
+    const waiting = [{ url: 'https://github.com/acme/app/issues/7', title: 'Camera zoom', missing: 'an assignee', repository: 'acme/app' }];
+    const schedule = { assignees: [{ value: 'sam-dev', label: 'Sam (sam-dev)' }], repositories: ['acme/api', 'acme/app'], save: formAction };
     render(<IssuesScreen projectId={f.projectId} open={[]} resolved={[]} waiting={waiting} schedule={schedule} />);
 
     const form = screen.getByRole('form', { name: 'Schedule Camera zoom' });
@@ -401,6 +401,20 @@ describe('issues', () => {
     expect(within(form).getByLabelText('Priority')).toBeDefined();
     expect(within(form).getByRole('button', { name: 'Save' })).toBeDefined();
     expect(within(screen.getByRole('list', { name: 'Issues not scheduled yet' })).getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('BR-64: the owner can move a waiting issue, or open a part of it in another repository', () => {
+    const waiting = [{ url: 'https://github.com/acme/app/issues/7', title: 'Camera zoom', missing: 'an assignee', repository: 'acme/app' }];
+    const schedule = { assignees: [{ value: 'sam-dev', label: 'Sam (sam-dev)' }], repositories: ['acme/api', 'acme/app'], save: formAction };
+    render(<IssuesScreen projectId={f.projectId} open={[]} resolved={[]} waiting={waiting} schedule={schedule} />);
+
+    const form = screen.getByRole('form', { name: 'Schedule Camera zoom' });
+    const repository = within(form).getByLabelText<HTMLSelectElement>('Repository (change to move)');
+    expect(repository.value).toBe('acme/app');
+    expect([...repository.options].map((option) => option.value)).toEqual(['acme/api', 'acme/app']);
+    const also = within(form).getByLabelText<HTMLSelectElement>('Also open in');
+    expect([...also.options].map((option) => option.value)).toEqual(['', 'acme/api']);
+    expect(within(form).getByLabelText('Assignee there')).toBeDefined();
   });
 
   it('BR-27: the issue form has the required fields', () => {

@@ -17,6 +17,13 @@ export type ProjectSnapshot = {
   readonly issues: readonly GitHubIssue[];
 };
 
+export type IssueRef = { readonly owner: string; readonly repo: string; readonly number: number };
+
+export type IssueDetails = { readonly id: string; readonly databaseId: number; readonly title: string; readonly body: string; readonly type: string | null };
+
+/** Where a transferred issue now lives. */
+export type MovedIssue = IssueRef & { readonly databaseId: number; readonly url: string; readonly type: string | null };
+
 export type ItemFieldValue =
   | { readonly field: string; readonly date: IsoDate }
   | { readonly field: string; readonly option: string };
@@ -39,6 +46,10 @@ export type WorkClient = {
    * option with that name (names compared without case). Returns the names of the fields set;
    * a field or option the project lacks is skipped. The token needs Projects: write.
    */
+  /** BR-64: an issue's text and type, for opening a linked copy in another repository; null when gone. */
+  readonly fetchIssue: (issue: IssueRef) => Promise<Result<IssueDetails | null, GitHubErrorCode>>;
+  /** BR-64: moves an open issue to another repository of the same owner. */
+  readonly transferIssue: (issue: IssueRef, target: RepoName) => Promise<Result<MovedIssue, GitHubErrorCode>>;
   /** BR-54: the issue's item on the given organisation's GitHub Project, or null when it is not on it. */
   readonly findProjectItem: (
     issue: { readonly owner: string; readonly repo: string; readonly number: number },
@@ -236,6 +247,44 @@ const projectFieldsPage = z.object({
         .nullable(),
     })
     .nullable(),
+});
+
+const issueQuery = `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) { id databaseId title body issueType { name } }
+  }
+}`;
+
+const issueNode = z.object({
+  id: z.string(),
+  databaseId: z.number().int().positive(),
+  title: z.string(),
+  body: z.string(),
+  issueType: z.object({ name: z.string() }).nullish(),
+});
+
+const issuePage = z.object({ repository: z.object({ issue: issueNode.nullable() }).nullable() });
+
+const repositoryIdQuery = `query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { id } }`;
+
+const repositoryIdPage = z.object({ repository: z.object({ id: z.string() }).nullable() });
+
+const transferMutation = `mutation($issue: ID!, $repository: ID!) {
+  transferIssue(input: { issueId: $issue, repositoryId: $repository }) {
+    issue { databaseId number url issueType { name } repository { name owner { login } } }
+  }
+}`;
+
+const transferPage = z.object({
+  transferIssue: z.object({
+    issue: z.object({
+      databaseId: z.number().int().positive(),
+      number: z.number().int().positive(),
+      url: z.string(),
+      issueType: z.object({ name: z.string() }).nullish(),
+      repository: z.object({ name: z.string(), owner: login }),
+    }),
+  }),
 });
 
 const projectItemsQuery = `query($owner: String!, $repo: String!, $number: Int!) {
@@ -465,6 +514,57 @@ export function createWorkClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 
         return err('not_found_or_no_access');
       }
       return ok(project.repositories.nodes.map((node) => ({ owner: node.owner.login, repo: node.name })));
+    },
+
+    fetchIssue: async (issue) => {
+      const answer = await graphql(issueQuery, { owner: issue.owner, repo: issue.repo, number: issue.number });
+      if (!answer.ok) {
+        return answer.error === 'not_found_or_no_access' ? ok(null) : answer;
+      }
+      const parsed = issuePage.safeParse(answer.value);
+      if (!parsed.success) {
+        return err('invalid_response');
+      }
+      const found = parsed.data.repository?.issue;
+      return ok(found === null || found === undefined ? null : { id: found.id, databaseId: found.databaseId, title: found.title, body: found.body, type: found.issueType?.name ?? null });
+    },
+
+    transferIssue: async (issue, target) => {
+      const details = await graphql(issueQuery, { owner: issue.owner, repo: issue.repo, number: issue.number });
+      const repository = await graphql(repositoryIdQuery, { owner: target.owner, repo: target.repo });
+      if (!details.ok) {
+        return details;
+      }
+      if (!repository.ok) {
+        return repository;
+      }
+      const source = issuePage.safeParse(details.value);
+      const destination = repositoryIdPage.safeParse(repository.value);
+      if (!source.success || !destination.success) {
+        return err('invalid_response');
+      }
+      const issueId = source.data.repository?.issue?.id;
+      const repositoryId = destination.data.repository?.id;
+      if (issueId === undefined || repositoryId === undefined) {
+        return err('not_found_or_no_access');
+      }
+      const moved = await graphql(transferMutation, { issue: issueId, repository: repositoryId });
+      if (!moved.ok) {
+        return moved;
+      }
+      const parsed = transferPage.safeParse(moved.value);
+      if (!parsed.success) {
+        return err('invalid_response');
+      }
+      const result = parsed.data.transferIssue.issue;
+      return ok({
+        owner: result.repository.owner.login,
+        repo: result.repository.name,
+        number: result.number,
+        databaseId: result.databaseId,
+        url: result.url,
+        type: result.issueType?.name ?? null,
+      });
     },
 
     findProjectItem: async (issue, project) => {
