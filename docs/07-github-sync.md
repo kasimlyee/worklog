@@ -65,6 +65,8 @@ Setting it up:
 3. Create an R2 API token with **Object Read & Write** on that bucket only, and set `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (secret) and `R2_BUCKET`.
 4. Give `GITHUB_PR_TOKEN` repository **Issues: read and write** and organisation **Projects: read and write**.
 
+*Issues → Not scheduled yet* lets the owner assign a waiting issue and set its Target date and Priority; Worklog writes them to GitHub and syncs the project at once (BR-54).
+
 The Members page lists the allowed organisations' members to invite (BR-62); for that the token needs organisation **Members: read**.
 
 Files uploaded for a report that was never sent stay in the bucket; an R2 lifecycle rule on the `reports/` prefix can delete them.

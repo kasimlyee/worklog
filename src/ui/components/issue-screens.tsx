@@ -1,5 +1,5 @@
 import { AppLink as Link } from './app-link.tsx';
-import type { Pickers } from '#src/ui/view-models/common.ts';
+import type { Option, Pickers } from '#src/ui/view-models/common.ts';
 import type { FormAction, PlainAction } from '#src/ui/view-models/forms.ts';
 import type { IssueDetailVM, IssueFormValues, IssueHistoryVM, IssueListControls, IssueVM } from '#src/ui/view-models/issues.ts';
 import type { WaitingIssueVM } from '#src/ui/view-models/settings.ts';
@@ -9,7 +9,7 @@ import { ActionButton } from './action-button.tsx';
 import { ConfirmDialog } from './confirm-dialog.tsx';
 import { OpenQuickLog } from './entry-form.tsx';
 import { ExternalLink } from './external-link.tsx';
-import { ActionForm, CheckboxGroupField, SelectField, TextAreaField, TextField } from './form.tsx';
+import { ActionForm, CheckboxGroupField, HiddenField, SelectField, TextAreaField, TextField } from './form.tsx';
 import { IssueTable } from './issue-table.tsx';
 import { PageHeader, Section } from './page-header.tsx';
 import { PersonList } from './person-list.tsx';
@@ -62,6 +62,7 @@ export function IssuesScreen({
   controls = { priority: '', sortBy: 'deadline' },
   planToday,
   waiting = [],
+  schedule,
 }: {
   readonly projectId: string;
   readonly open: readonly IssueVM[];
@@ -69,6 +70,8 @@ export function IssuesScreen({
   readonly controls?: IssueListControls;
   /** BR-54: open GitHub issues the sync has not copied yet. */
   readonly waiting?: readonly WaitingIssueVM[];
+  /** BR-54: the owner schedules them from here; absent for members. */
+  readonly schedule?: { readonly assignees: readonly Option[]; readonly save: FormAction };
   /** BR-38: absent at the weekend. */
   readonly planToday?: PlainAction;
 }): React.JSX.Element {
@@ -89,11 +92,24 @@ export function IssuesScreen({
       </Section>
       {waiting.length === 0 ? null : (
         <Section title={`Not scheduled yet (${String(waiting.length)})`}>
-          <p className="mb-2 text-sm text-muted">Open on GitHub. Worklog copies each one once it has an assignee and a Target date or Week, set on GitHub.</p>
-          <ul className="space-y-1 text-sm">
+          <p className="mb-2 text-sm text-muted">
+            Open on GitHub. Worklog copies each one once it has an assignee and a Target date or Week
+            {schedule === undefined ? ', set on GitHub.' : ': set them here and they are saved on GitHub.'}
+          </p>
+          <ul className="divide-y divide-line text-sm">
             {waiting.map((item) => (
-              <li key={item.url}>
+              <li key={item.url} className="py-2">
                 <ExternalLink href={item.url}>{item.title}</ExternalLink> <span className="text-muted">needs {item.missing}</span>
+                {schedule === undefined ? null : (
+                  <div className="mt-2">
+                    <ActionForm action={schedule.save} submitLabel="Save to GitHub" label={`Schedule ${item.title}`} layout="row" submitVariant="secondary">
+                      <HiddenField name="url" value={item.url} />
+                      <SelectField name="assignee" label="Assignee" options={schedule.assignees} emptyLabel="Keep as it is" />
+                      <TextField name="targetDate" label="Target date" type="date" />
+                      <SelectField name="priority" label="Priority" options={priorityOptions} emptyLabel="Keep as it is" />
+                    </ActionForm>
+                  </div>
+                )}
               </li>
             ))}
           </ul>

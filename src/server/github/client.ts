@@ -32,6 +32,12 @@ export type GitHubClient = {
   readonly fetchPullRequest: (ref: PrRef) => Promise<Result<PullRequestData, GitHubErrorCode>>;
   /** BR-62: a GitHub account by its login, for an invite. */
   readonly fetchUser: (login: string) => Promise<Result<GitHubAccount, GitHubErrorCode>>;
+  /** BR-54: adds assignees to an issue; returns who is assigned after (GitHub drops logins without access). */
+  readonly addAssignees: (
+    repository: { readonly owner: string; readonly repo: string },
+    number: number,
+    logins: readonly string[],
+  ) => Promise<Result<readonly string[], GitHubErrorCode>>;
   /** BR-62: an organisation's members (the token needs organisation Members: read). */
   readonly listOrgMembers: (org: string) => Promise<Result<readonly GitHubAccount[], GitHubErrorCode>>;
   /** BR-63: opens an issue (the token needs Issues: write on the repository). */
@@ -69,6 +75,8 @@ const createdIssueResponse = z.object({
 });
 
 const projectItemResponse = z.object({ node_id: z.string().min(1) });
+
+const assigneesResponse = z.object({ assignees: z.array(z.object({ login: z.string() })) });
 
 // Avatars are shown only from GitHub's avatar host, the one the CSP allows.
 const avatarUrl = z
@@ -166,6 +174,15 @@ export function createGitHubClient({ fetch: fetchImpl, apiUrl, token, timeoutMs 
       }
       const { id, login: userLogin, name, avatar_url: avatar, html_url: profileUrl } = parsed.data;
       return ok({ id, login: userLogin, name, avatarUrl: avatar, profileUrl });
+    },
+
+    addAssignees: async ({ owner, repo }, number, logins) => {
+      const body = await getJson(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${String(number)}/assignees`, { assignees: logins });
+      if (!body.ok) {
+        return body;
+      }
+      const parsed = assigneesResponse.safeParse(body.value);
+      return parsed.success ? ok(parsed.data.assignees.map((user) => user.login)) : err('invalid_response');
     },
 
     listOrgMembers: async (org) => {

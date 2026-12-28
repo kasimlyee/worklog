@@ -74,13 +74,14 @@ export async function getReportForm(deps: IssueReportDeps, projectId: string): P
   return { available: true, repositories: repositories.value.map(fullName).sort(), assignees: await assignees(deps.db) };
 }
 
-async function assignees(db: Db): Promise<readonly Assignee[]> {
+/** People who can be assigned on GitHub: those with a GitHub login. */
+export async function assignees(db: Db): Promise<readonly Assignee[]> {
   return (await selectPeople(db, false)).flatMap((person) => (person.githubLogin === null ? [] : [{ login: person.githubLogin, name: person.name }]));
 }
 
 /** The project fields the sync reads as the deadline (BR-54) and the priority (BR-37). */
-const targetDateField = 'Target date';
-const priorityField = 'Priority';
+export const targetDateField = 'Target date';
+export const priorityField = 'Priority';
 
 const uploadInput = z.object({
   kind: z.enum(['image', 'video']),
@@ -110,6 +111,9 @@ export function prepareUpload(deps: IssueReportDeps, input: unknown): ServiceRes
   return ok({ key, uploadUrl, contentType });
 }
 
+/** An optional priority, as the forms send it. */
+export const priorityInput = z.enum(['', 'urgent', 'high', 'medium', 'low'], 'Choose a priority from the list.').default('');
+
 const reportInput = z.object({
   repository: z.string().trim().min(1, 'Choose a repository.'),
   title: z.string().trim().min(1, 'Enter a title.').max(256, 'A title is at most 256 characters.'),
@@ -118,7 +122,7 @@ const reportInput = z.object({
   videoKey: z.string().trim().default(''),
   assignee: z.string().trim().default(''),
   targetDate: z.string().trim().default(''),
-  priority: z.enum(['', 'urgent', 'high', 'medium', 'low'], 'Choose a priority from the list.').default(''),
+  priority: priorityInput,
 });
 
 /** Fields only the owner sets: triage stays with the lead; members' reports wait for it. */

@@ -5,6 +5,8 @@ import { isWorkingDay } from '#src/server/domain/calendar.ts';
 import { requireSession } from '#src/server/auth/next-session.ts';
 import { arrangeIssues, toIssueVM, toWaitingVM } from '#src/server/mappers/view-models.ts';
 import { getGithubSettings } from '#src/server/services/github-sync.ts';
+import { assignees } from '#src/server/services/issue-reports.ts';
+import { scheduleWaitingIssueAction } from '#src/server/actions/waiting-issues.ts';
 import { issuePriorities, listIssues } from '#src/server/services/issues.ts';
 import type { IssuePriority } from '#src/server/db/types.ts';
 import { IssuesScreen } from '#src/ui/components/issue-screens.tsx';
@@ -17,7 +19,7 @@ function isPriority(value: string): value is IssuePriority {
 export const metadata: Metadata = { title: 'Issues' };
 
 export default async function IssuesPage({ params, searchParams }: PageProps<'/projects/[projectId]/issues'>): Promise<React.JSX.Element> {
-  await requireSession();
+  const session = await requireSession();
   const project = await requireProject((await params).projectId);
   const query = await searchParams;
   const requested = param(query, 'priority');
@@ -25,6 +27,7 @@ export default async function IssuesPage({ params, searchParams }: PageProps<'/p
   const sortBy = param(query, 'sort') === 'priority' ? 'priority' : 'deadline';
   const issues = arrangeIssues(await listIssues(appDatabase(), project.id, appToday()), { priority, sortBy }).map(toIssueVM);
   const github = await getGithubSettings(appDatabase(), project.id);
+  const people = session.role === 'owner' ? await assignees(appDatabase()) : [];
   return (
     <IssuesScreen
       projectId={project.id}
@@ -32,6 +35,14 @@ export default async function IssuesPage({ params, searchParams }: PageProps<'/p
       resolved={issues.filter((issue) => issue.status === 'resolved')}
       controls={{ priority: priority ?? '', sortBy }}
       waiting={github === null ? [] : toWaitingVM(github)}
+      {...(session.role === 'owner'
+        ? {
+            schedule: {
+              assignees: people.map((person) => ({ value: person.login, label: `${person.name} (${person.login})` })),
+              save: scheduleWaitingIssueAction.bind(null, project.id),
+            },
+          }
+        : {})}
       {...(isWorkingDay(appToday()) ? { planToday: planIssueTodayAction.bind(null, project.id) } : {})}
     />
   );

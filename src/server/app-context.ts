@@ -8,6 +8,7 @@ import { createWorkClient } from '#src/server/github/work.ts';
 import type { SyncDeps } from '#src/server/services/github-sync.ts';
 import type { MemberDeps } from '#src/server/services/members.ts';
 import type { IssueReportDeps } from '#src/server/services/issue-reports.ts';
+import type { WaitingIssueDeps } from '#src/server/services/waiting-issues.ts';
 import type { PullRequestDeps } from '#src/server/services/pull-requests.ts';
 
 /** BR-02: today in the app time zone, from the real clock. */
@@ -66,6 +67,18 @@ export function appIssueReportDeps(): IssueReportDeps {
     fetch,
     now: () => new Date(),
     newId: () => crypto.randomUUID(),
+  };
+}
+
+/** BR-54: scheduling waiting issues: GitHub (Worklog's token) and the sync that follows. */
+export function appWaitingIssueDeps(): WaitingIssueDeps {
+  const config = env();
+  return {
+    db: appDb(),
+    github: createGitHubClient({ fetch, apiUrl: config.GITHUB_API_URL, token: config.GITHUB_PR_TOKEN }),
+    work: createWorkClient({ fetch, apiUrl: config.GITHUB_API_URL, token: config.GITHUB_PR_TOKEN }),
+    timeZone: config.APP_TIME_ZONE,
+    now: () => new Date(),
   };
 }
 

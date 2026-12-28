@@ -39,6 +39,11 @@ export type WorkClient = {
    * option with that name (names compared without case). Returns the names of the fields set;
    * a field or option the project lacks is skipped. The token needs Projects: write.
    */
+  /** BR-54: the issue's item on the given organisation's GitHub Project, or null when it is not on it. */
+  readonly findProjectItem: (
+    issue: { readonly owner: string; readonly repo: string; readonly number: number },
+    project: { readonly owner: string; readonly number: number },
+  ) => Promise<Result<string | null, GitHubErrorCode>>;
   readonly setItemFields: (owner: string, number: number, itemId: string, values: readonly ItemFieldValue[]) => Promise<Result<readonly string[], GitHubErrorCode>>;
 };
 
@@ -226,6 +231,28 @@ const projectFieldsPage = z.object({
                 })
                 .nullable(),
             ),
+          }),
+        })
+        .nullable(),
+    })
+    .nullable(),
+});
+
+const projectItemsQuery = `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      projectItems(first: 20) { nodes { id project { number owner { ... on Organization { login } } } } }
+    }
+  }
+}`;
+
+const projectItemsPage = z.object({
+  repository: z
+    .object({
+      issue: z
+        .object({
+          projectItems: z.object({
+            nodes: z.array(z.object({ id: z.string(), project: z.object({ number: z.number(), owner: z.object({ login: z.string().optional() }) }) }).nullable()),
           }),
         })
         .nullable(),
@@ -438,6 +465,21 @@ export function createWorkClient({ fetch: fetchImpl, apiUrl, token, timeoutMs = 
         return err('not_found_or_no_access');
       }
       return ok(project.repositories.nodes.map((node) => ({ owner: node.owner.login, repo: node.name })));
+    },
+
+    findProjectItem: async (issue, project) => {
+      const answer = await graphql(projectItemsQuery, { owner: issue.owner, repo: issue.repo, number: issue.number });
+      if (!answer.ok) {
+        return answer;
+      }
+      const parsed = projectItemsPage.safeParse(answer.value);
+      if (!parsed.success) {
+        return err('invalid_response');
+      }
+      const item = parsed.data.repository?.issue?.projectItems.nodes.find(
+        (node) => node?.project.number === project.number && node.project.owner.login?.toLowerCase() === project.owner.toLowerCase(),
+      );
+      return ok(item?.id ?? null);
     },
 
     setItemFields: async (owner, number, itemId, values) => {

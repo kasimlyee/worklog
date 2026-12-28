@@ -29,6 +29,7 @@ function fakes(overrides: Overrides = {}) {
     fetchPullRequest: () => Promise.resolve(err('not_found_or_no_access')),
     fetchUser: () => Promise.resolve(err('not_found_or_no_access')),
     listOrgMembers: () => Promise.resolve(ok([])),
+    addAssignees: () => Promise.resolve(ok([])),
     createIssue: (repository, issue) => {
       created.push({ repo: `${repository.owner}/${repository.repo}`, ...issue });
       const assignees = (issue.assignees ?? []).filter((login) => !(overrides.dropped ?? []).includes(login));
@@ -45,6 +46,7 @@ function fakes(overrides: Overrides = {}) {
     fetchReleases: () => Promise.resolve(ok([])),
     fetchRepository: () => Promise.resolve(ok(null)),
     fetchProjectRepositories: () => Promise.resolve(ok([{ owner: 'acme', repo: 'app' }, { owner: 'acme', repo: 'api' }])),
+    findProjectItem: () => Promise.resolve(ok(null)),
     setItemFields: (_owner, _number, item, values) => {
       fieldsSet.push({ item, values });
       return Promise.resolve(ok(values.map((value) => value.field).filter((field) => !(overrides.missingFields ?? []).includes(field))));

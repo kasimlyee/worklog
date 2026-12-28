@@ -385,7 +385,21 @@ describe('issues', () => {
     expect(screen.getByRole('heading', { name: 'Not scheduled yet (1)' })).toBeDefined();
     expect(screen.getByRole('link', { name: /Camera zoom/ }).getAttribute('href')).toBe('https://github.com/acme/app/issues/7');
     expect(screen.getByText('needs an assignee and a Target date or Week')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Save to GitHub' })).toBeNull();
     expectHeadingOrder();
+  });
+
+  it('BR-54: the owner sets a waiting issue’s assignee, Target date and Priority from the list', () => {
+    const waiting = [{ url: 'https://github.com/acme/app/issues/7', title: 'Camera zoom', missing: 'an assignee' }];
+    const schedule = { assignees: [{ value: 'sam-dev', label: 'Sam (sam-dev)' }], save: formAction };
+    render(<IssuesScreen projectId={f.projectId} open={[]} resolved={[]} waiting={waiting} schedule={schedule} />);
+
+    const form = screen.getByRole('form', { name: 'Schedule Camera zoom' });
+    expect(within(form).getByDisplayValue('https://github.com/acme/app/issues/7')).toBeDefined();
+    expect(within(form).getByLabelText('Assignee')).toBeDefined();
+    expect(within(form).getByLabelText('Target date')).toBeDefined();
+    expect(within(form).getByLabelText('Priority')).toBeDefined();
+    expect(within(form).getByRole('button', { name: 'Save to GitHub' })).toBeDefined();
   });
 
   it('BR-27: the issue form has the required fields', () => {

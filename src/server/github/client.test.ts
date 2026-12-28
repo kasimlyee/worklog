@@ -109,6 +109,16 @@ describe('GitHub client', () => {
     );
   });
 
+  it('BR-54: adds an assignee to an issue and returns who is assigned', async () => {
+    const { client, fetchMock } = clientReturning(Response.json({ number: 7, assignees: [{ login: 'ali' }, { login: 'sam-dev' }] }, { status: 201 }));
+
+    expect(await client.addAssignees({ owner: 'acme', repo: 'app' }, 7, ['sam-dev'])).toEqual({ ok: true, value: ['ali', 'sam-dev'] });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.github.com/repos/acme/app/issues/7/assignees',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ assignees: ['sam-dev'] }) }),
+    );
+  });
+
   it('BR-63: adding an issue to a GitHub Project returns the item’s node id', async () => {
     const { client, fetchMock } = clientReturning(Response.json({ id: 17, node_id: 'PVTI_item', content_type: 'Issue' }, { status: 201 }));
 
