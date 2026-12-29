@@ -93,3 +93,27 @@ export function insertAt(text: string, start: number, end: number, snippet: stri
   const cursor = start + before.length + snippet.length;
   return { value: replaceRange(text, start, end, insert), start: cursor, end: cursor };
 }
+
+/** `[Image 2]`: how an attached image is placed in the description while writing it. */
+export function fileToken(label: string): string {
+  return `[${label}]`;
+}
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Turns each file's token into a Markdown link to it (tokens already linked are left alone). */
+export function expandTokens(text: string, files: readonly { readonly label: string; readonly url: string }[]): string {
+  return files.reduce((current, file) => current.replace(new RegExp(`${escapeRegExp(fileToken(file.label))}(?!\\()`, 'g'), `${fileToken(file.label)}(${file.url})`), text);
+}
+
+/** The reverse of expandTokens, for text echoed back after a failed report. */
+export function collapseTokens(text: string, files: readonly { readonly label: string; readonly url: string }[]): string {
+  return files.reduce((current, file) => current.replaceAll(`${fileToken(file.label)}(${file.url})`, fileToken(file.label)), text);
+}
+
+/** Takes a file's token out of the text, with one of the spaces around it. */
+export function removeToken(text: string, label: string): string {
+  return text.replace(new RegExp(`( ?)${escapeRegExp(fileToken(label))}(?!\\()( ?)`, 'g'), (_match, before: string, after: string) =>
+    before !== '' && after !== '' ? ' ' : '',
+  );
+}

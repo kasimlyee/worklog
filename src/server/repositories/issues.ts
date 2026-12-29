@@ -26,6 +26,8 @@ export type IssueRow = {
   readonly prTitle: string | null;
   readonly prState: PrState | null;
   readonly assignees: readonly NamedRef[];
+  /** When the issue was added to Worklog (by hand or by the sync). */
+  readonly createdAt: Date;
 };
 
 export type IssueFilter = {
@@ -61,6 +63,7 @@ export async function selectIssues(db: Db, projectId: string, filter: IssueFilte
       'pr.number as prNumber',
       'pr.title as prTitle',
       'pr.state as prState',
+      'i.createdAt',
     ])
     .select((eb) =>
       jsonArrayFrom(

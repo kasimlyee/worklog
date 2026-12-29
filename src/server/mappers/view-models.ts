@@ -173,12 +173,24 @@ export function toIssueVM(issue: Issue): IssueVM {
   };
 }
 
-export type IssueListOptions = { readonly priority: IssuePriority | null; readonly sortBy: 'deadline' | 'priority' };
+export type IssueListOptions = { readonly priority: IssuePriority | null; readonly sortBy: IssueSort };
 
-/** BR-37: filter by one priority; sort by priority (urgent first), then by the service's deadline order. */
+export type IssueSort = 'newest' | 'deadline' | 'priority';
+
+/**
+ * BR-37: filter by one priority; sort newest added first (the default), by priority
+ * (urgent first), or by deadline. Ties keep the service's deadline order.
+ */
 export function arrangeIssues(issues: readonly Issue[], { priority, sortBy }: IssueListOptions): readonly Issue[] {
   const filtered = priority === null ? issues : issues.filter((issue) => issue.priority === priority);
-  return sortBy === 'priority' ? [...filtered].sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]) : filtered;
+  switch (sortBy) {
+    case 'priority':
+      return [...filtered].sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority]);
+    case 'newest':
+      return [...filtered].sort((a, b) => b.addedAt.getTime() - a.addedAt.getTime());
+    case 'deadline':
+      return filtered;
+  }
 }
 
 export function toIssueDetailVM(issue: Issue): IssueDetailVM {

@@ -124,7 +124,7 @@ These are deliberate. A feature request that falls here needs this document chan
 
 - **BR-37** An issue has a priority: `low`, `medium` (default), `high` or `urgent`. Priority is the user's judgement and is independent of the deadline state:
   - An unresolved `urgent` issue appears in the dashboard's *Urgent* section even when it is not overdue.
-  - The Issues screen can filter by priority and sort by priority (urgent first, then by deadline).
+  - The Issues screen can filter by priority and sort newest first (most recently added to Worklog, by hand or by the sync; the default), by priority (urgent first, then by deadline) or by deadline.
   - Colours: `urgent` red, `high` yellow, `medium` and `low` neutral — always with the text label.
   - Reports show the priority of `high` and `urgent` issues next to the issue.
 

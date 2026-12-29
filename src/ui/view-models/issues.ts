@@ -37,7 +37,7 @@ export type IssueFormValues = {
 export type IssueDetailVM = IssueVM & { readonly form: IssueFormValues };
 
 /** The Issues screen's filter and sort, as they are in the URL (BR-37). */
-export type IssueListControls = { readonly priority: IssuePriority | ''; readonly sortBy: 'deadline' | 'priority' };
+export type IssueListControls = { readonly priority: IssuePriority | ''; readonly sortBy: 'newest' | 'deadline' | 'priority' };
 
 /** BR-40: one dated step in an issue's history. */
 export type TimelineEventVM = {

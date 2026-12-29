@@ -128,7 +128,7 @@ export function MarkdownEditor({
         </div>
       ) : null}
       <p id={hintId} className="text-xs text-muted">
-        Markdown, as on GitHub: **bold**, _italic_, - bullets, 1. numbers. Images you attach are linked where the cursor is.
+        Markdown, as on GitHub: **bold**, _italic_, - bullets, 1. numbers. Images you attach go in where the cursor is, as [Image 1].
       </p>
       {field.error === undefined ? null : (
         <p id={field.errorId} className="text-sm font-semibold text-danger-fg">

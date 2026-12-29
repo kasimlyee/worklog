@@ -7,9 +7,9 @@
  */
 
 import Image from 'next/image';
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import type { Option } from '#src/ui/view-models/common.ts';
-import { insertAt } from '#src/lib/markdown-edit.ts';
+import { collapseTokens, expandTokens, fileToken, insertAt, removeToken } from '#src/lib/markdown-edit.ts';
 import type { FormAction, FormState, MediaLimitsVM, PrepareUpload, PreviewMarkdown } from '#src/ui/view-models/forms.ts';
 import { ActionForm, SelectField, TextField, useFormField } from './form.tsx';
 import { applyEdit, MarkdownEditor } from './markdown-editor.tsx';
@@ -55,24 +55,29 @@ function sizeLabel(bytes: number): string {
   return bytes < 1024 * 1024 ? `${String(Math.max(1, Math.round(bytes / 1024)))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** A preview URL for the chosen file, released when the file changes or the form goes away. */
+/** A preview URL for the chosen file, made after mount and released when the file changes or the form goes away. */
 function usePreview(file: File | null): string | null {
-  const url = useMemo(() => (file === null ? null : URL.createObjectURL(file)), [file]);
-  useEffect(
-    () => () => {
-      if (url !== null) {
-        URL.revokeObjectURL(url);
-      }
-    },
-    [url],
-  );
-  return url;
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (file === null) {
+      return undefined;
+    }
+    const made = URL.createObjectURL(file);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the URL must be made and revoked in the same effect, or React's dev double-run revokes a URL still shown
+    setUrl(made);
+    return () => {
+      URL.revokeObjectURL(made);
+    };
+  }, [file]);
+  return file === null ? null : url;
 }
 
 /** A chosen file: uploading (no key yet), uploaded (key), or failed (problem). */
 type Attachment = {
   readonly id: number;
   readonly kind: Kind;
+  /** `Image 3`: shown on its tile, and as `[Image 3]` where it sits in the description. */
+  readonly label: string;
   readonly file: File;
   readonly progress: number | null;
   readonly key: string | null;
@@ -80,12 +85,12 @@ type Attachment = {
   readonly problem: string | null;
 };
 
-/** How an image is linked in the description: brackets in its name would end the link early. */
-function imageLink(attachment: Attachment): string {
-  return `[Image: ${attachment.file.name.replace(/[[\]]/g, '')}](${attachment.viewUrl ?? ''})`;
+/** The uploaded images' tokens and where they link to. */
+function imageFiles(attachments: readonly Attachment[]): readonly { readonly label: string; readonly url: string }[] {
+  return attachments.flatMap((item) => (item.kind === 'image' && item.viewUrl !== null ? [{ label: item.label, url: item.viewUrl }] : []));
 }
 
-function AttachmentRow({
+function AttachmentTile({
   attachment,
   onRemove,
   onRetry,
@@ -94,36 +99,44 @@ function AttachmentRow({
   readonly onRemove: () => void;
   readonly onRetry: () => void;
 }): React.JSX.Element {
-  const { kind, file, progress, key, problem } = attachment;
+  const { kind, label, file, progress, key, problem } = attachment;
   const preview = usePreview(file);
   return (
-    <li className="grid gap-2 rounded-md border border-line p-2" aria-label={`Chosen ${kind} ${file.name}`}>
-      <div className="flex flex-wrap items-center gap-3 text-sm">
-        {preview === null ? null : kind === 'image' ? (
-          // A local blob preview: nothing to optimise.
-          <Image src={preview} alt={`Preview of ${file.name}`} width={96} height={64} unoptimized className="h-16 w-24 rounded object-cover" />
-        ) : (
-          <video src={preview} muted className="h-16 w-24 rounded object-cover" aria-label={`Preview of ${file.name}`} />
-        )}
-        <span className="min-w-0 grow break-all">
-          {file.name} <span className="text-muted">({sizeLabel(file.size)})</span>
-          {key === null || problem !== null ? null : <span className="text-muted"> · uploaded</span>}
-        </span>
-        {problem === null ? null : (
-          <button type="button" data-size="small" onClick={onRetry}>
-            Retry
-          </button>
-        )}
-        <button type="button" data-size="small" onClick={onRemove} aria-label={`Remove ${file.name}`}>
-          Remove
-        </button>
-      </div>
-      {progress === null ? null : (
-        <progress max={1} value={progress} aria-label={`Uploading ${file.name}`} className="w-full">
+    <li className="relative grid content-start gap-1 rounded-md border border-line p-1.5 text-xs" aria-label={`${label}: ${file.name}`}>
+      {preview === null ? null : kind === 'image' ? (
+        // A local blob preview: nothing to optimise.
+        <Image src={preview} alt={`Preview of ${file.name}`} width={160} height={96} unoptimized className="h-20 w-full rounded-sm object-cover" />
+      ) : (
+        <video src={preview} muted className="h-20 w-full rounded-sm object-cover" aria-label={`Preview of ${file.name}`} />
+      )}
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={`Remove ${label} (${file.name})`}
+        title="Remove"
+        className="absolute right-2.5 top-2.5 grid size-6 min-h-0 place-items-center rounded-full border border-line bg-surface p-0 text-sm leading-none"
+      >
+        ×
+      </button>
+      <span className="font-semibold">{label}</span>
+      <span className="truncate text-muted" title={file.name}>
+        {file.name} ({sizeLabel(file.size)})
+      </span>
+      {progress === null ? (
+        key === null || problem !== null ? null : <span className="text-muted">Uploaded</span>
+      ) : (
+        <progress max={1} value={progress} aria-label={`Uploading ${file.name}`} className="h-1.5 w-full">
           {Math.round(progress * 100)}%
         </progress>
       )}
-      {problem === null ? null : <p className="text-sm font-semibold text-danger-fg">{problem}</p>}
+      {problem === null ? null : (
+        <>
+          <span className="font-semibold text-danger-fg">{problem}</span>
+          <button type="button" data-size="small" onClick={onRetry}>
+            Retry
+          </button>
+        </>
+      )}
     </li>
   );
 }
@@ -161,7 +174,7 @@ function MediaPicker({
   const hint = `${limits.formats}, up to ${limits.label} each; at most ${String(limits.max)} ${plural}.`;
   const describedBy = error === undefined ? `${field.id}-hint` : `${field.id}-hint ${field.errorId}`;
   return (
-    <div className="grid content-start gap-1.5">
+    <div className="col-span-full grid content-start gap-1.5">
       <span className="font-semibold">{label}</span>
       {full ? (
         <p id={`${field.id}-hint`} className="text-sm text-muted">
@@ -179,7 +192,7 @@ function MediaPicker({
           }}
           onDrop={drop}
           data-dragging={dragging ? 'true' : undefined}
-          className="grid cursor-pointer place-items-center gap-1 rounded-md border-2 border-dashed border-line-strong px-4 py-6 text-center text-sm focus-within:outline focus-within:outline-2 data-[dragging=true]:border-accent data-[dragging=true]:bg-accent-soft"
+          className="grid cursor-pointer place-items-center gap-1 rounded-md border-2 border-dashed border-line-strong px-4 py-4 text-center text-sm focus-within:outline focus-within:outline-2 data-[dragging=true]:border-accent data-[dragging=true]:bg-accent-soft"
         >
           <span className="font-semibold">Drop {plural} here, or click to choose</span>
           <span id={`${field.id}-hint`} className="text-xs text-muted">
@@ -205,9 +218,9 @@ function MediaPicker({
         </label>
       )}
       {attachments.length === 0 ? null : (
-        <ul className="grid gap-2" aria-label={`Chosen ${plural}`}>
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2" aria-label={`Chosen ${plural}`}>
           {attachments.map((attachment) => (
-            <AttachmentRow
+            <AttachmentTile
               key={attachment.id}
               attachment={attachment}
               onRemove={() => {
@@ -315,24 +328,27 @@ export function IssueReportForm({
   const [problems, setProblems] = useState<Record<Kind, string | null>>({ image: null, video: null });
   const description = useRef<HTMLTextAreaElement | null>(null);
   const nextId = useRef(0);
+  // Numbers are never reused while the form is open, so a token always means one image.
+  const numbers = useRef<Record<Kind, number>>({ image: 0, video: 0 });
 
   const change = (id: number, patch: Partial<Attachment>): void => {
     setAttachments((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   };
 
-  /** Links an uploaded image where the description's cursor was (at the end if never used). */
-  const linkImage = (attachment: Attachment): void => {
+  /** Places the images' tokens where the description's cursor was (at the end if never used). */
+  const placeImages = (added: readonly Attachment[]): void => {
     const textarea = description.current;
-    if (textarea === null) {
+    const tokens = added.filter((item) => item.kind === 'image').map((item) => fileToken(item.label)).join(' ');
+    if (textarea === null || tokens === '') {
       return;
     }
-    const snippet = imageLink(attachment);
     const { value } = textarea;
+    const atEnd = value === '' ? tokens : `${value}\n${tokens}`;
     applyEdit(
       textarea,
       textarea.dataset['touched'] === 'true'
-        ? insertAt(value, textarea.selectionStart, textarea.selectionEnd, snippet)
-        : { value: value === '' ? snippet : `${value}\n${snippet}`, start: value.length + snippet.length + 1, end: value.length + snippet.length + 1 },
+        ? insertAt(value, textarea.selectionStart, textarea.selectionEnd, tokens)
+        : { value: atEnd, start: atEnd.length, end: atEnd.length },
     );
   };
 
@@ -351,11 +367,7 @@ export function IssueReportForm({
       change(id, { problem: `${file.name} could not be uploaded. Try again.`, progress: null });
       return;
     }
-    const done = { ...attachment, key: ticket.key, viewUrl: ticket.viewUrl, problem: null, progress: null };
-    change(id, done);
-    if (kind === 'image') {
-      linkImage(done);
-    }
+    change(id, { key: ticket.key, viewUrl: ticket.viewUrl, problem: null, progress: null });
   };
 
   const choose = (kind: Kind, files: readonly File[]): void => {
@@ -364,7 +376,11 @@ export function IssueReportForm({
     const wrongType = files.find((file) => !rule.accept.includes(file.type));
     const tooLarge = files.find((file) => file.size > rule.maxBytes);
     const fitting = files.filter((file) => rule.accept.includes(file.type) && file.size <= rule.maxBytes);
-    const added = fitting.slice(0, Math.max(0, room)).map((file): Attachment => ({ id: nextId.current++, kind, file, progress: 0, key: null, viewUrl: null, problem: null }));
+    const name = kind === 'image' ? 'Image' : 'Video';
+    const added = fitting.slice(0, Math.max(0, room)).map((file): Attachment => {
+      numbers.current[kind] += 1;
+      return { id: nextId.current++, kind, label: `${name} ${String(numbers.current[kind])}`, file, progress: 0, key: null, viewUrl: null, problem: null };
+    });
     const problem =
       wrongType !== undefined
         ? `${wrongType.name}: the ${kind} must be ${rule.formats}.`
@@ -375,6 +391,7 @@ export function IssueReportForm({
             : null;
     setProblems((current) => ({ ...current, [kind]: problem }));
     setAttachments((current) => [...current, ...added]);
+    placeImages(added);
     for (const attachment of added) {
       void send(attachment);
     }
@@ -384,8 +401,8 @@ export function IssueReportForm({
     setAttachments((current) => current.filter((item) => item.id !== attachment.id));
     setProblems((current) => ({ ...current, [attachment.kind]: null }));
     const textarea = description.current;
-    if (attachment.kind === 'image' && attachment.viewUrl !== null && textarea !== null) {
-      textarea.value = textarea.value.replace(imageLink(attachment), '');
+    if (attachment.kind === 'image' && textarea !== null) {
+      textarea.value = removeToken(textarea.value, attachment.label);
     }
   };
 
@@ -402,11 +419,21 @@ export function IssueReportForm({
         formData.append(`${kind}Keys`, item.key ?? '');
       }
     }
+    const images = imageFiles(attachments);
+    const written = formData.get('description');
+    formData.set('description', expandTokens(typeof written === 'string' ? written : '', images));
     const result = await report(previous, formData);
     if (result.status === 'success') {
       setAttachments([]);
+      numbers.current = { image: 0, video: 0 };
+      return result;
     }
-    return result;
+    // The text comes back as written, with tokens rather than links.
+    if (result.status !== 'error') {
+      return result;
+    }
+    const echoed = result.values['description'];
+    return typeof echoed === 'string' ? { ...result, values: { ...result.values, description: collapseTokens(echoed, images) } } : result;
   };
 
   return (
@@ -423,7 +450,13 @@ export function IssueReportForm({
         ]}
         emptyLabel="Not set"
       />
-      <MarkdownEditor name="description" label="Description (optional)" maxLength={10000} textareaRef={description} preview={preview} />
+      <MarkdownEditor
+        name="description"
+        label="Description (optional)"
+        maxLength={10000}
+        textareaRef={description}
+        preview={(text) => preview(expandTokens(text, imageFiles(attachments)))}
+      />
       <AlsoOpenIn repositories={repositories} assignees={owner?.assignees ?? null} />
       {owner === null ? null : (
         <>

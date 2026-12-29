@@ -56,6 +56,7 @@ const issue: Issue = {
   area: null,
   resolvedBy: pr,
   assignees: [grace],
+  addedAt: new Date('2026-11-01T09:00:00Z'),
   deadlineState: { state: 'late', label: 'Resolved 1 day late' },
 };
 
@@ -259,6 +260,12 @@ describe('issue priority', () => {
   it('BR-37: sorts urgent first, keeping the deadline order within a priority', () => {
     expect(arrangeIssues(list, { priority: null, sortBy: 'priority' }).map((i) => i.id)).toEqual(['b', 'd', 'e', 'c', 'a']);
     expect(arrangeIssues(list, { priority: null, sortBy: 'deadline' }).map((i) => i.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  it('BR-37: sorts newest added to Worklog first by default, keeping the deadline order for the same time', () => {
+    const added = (id: string, at: string): Issue => ({ ...issue, id, addedAt: new Date(at) });
+    const dated = [added('old', '2026-11-01T09:00:00Z'), added('new', '2026-12-20T09:00:00Z'), added('mid1', '2026-12-01T09:00:00Z'), added('mid2', '2026-12-01T09:00:00Z')];
+    expect(arrangeIssues(dated, { priority: null, sortBy: 'newest' }).map((i) => i.id)).toEqual(['new', 'mid1', 'mid2', 'old']);
   });
 
   it('BR-37: the dashboard shows the priority of high and urgent issues only', () => {

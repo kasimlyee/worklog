@@ -33,6 +33,8 @@ export type Issue = {
   readonly area: NamedRef | null;
   readonly resolvedBy: PullRequest | null;
   readonly assignees: readonly NamedRef[];
+  /** When it was added to Worklog: the Issues screen's default order (newest first). */
+  readonly addedAt: Date;
   /** BR-31, computed for `today`. */
   readonly deadlineState: Deadline<IssueDeadlineState>;
 };
@@ -48,6 +50,7 @@ export function toIssue(row: IssueRow, today: IsoDate): Issue {
     priority: row.priority,
     assignedOn: row.assignedOn,
     deadline: row.deadline,
+    addedAt: row.createdAt,
     resolvedOn: row.resolvedOn,
     area: row.areaId !== null && row.areaName !== null ? { id: row.areaId, name: row.areaName } : null,
     resolvedBy:

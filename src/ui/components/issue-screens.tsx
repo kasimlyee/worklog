@@ -30,9 +30,9 @@ const priorityOptions = [
 const waitingColumns =
   'md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_8.75rem_minmax(0,0.8fr)_minmax(0,1.2fr)_auto] xl:grid-cols-[minmax(0,1fr)_9.5rem_10rem_9rem_6.5rem_10rem_4.5rem]';
 
-/** BR-37: filter by priority and sort by priority or deadline — a GET form, no JavaScript. */
+/** BR-37: filter by priority and sort newest first, by priority or by deadline — a GET form, no JavaScript. */
 function IssueControls({ projectId, controls }: { readonly projectId: string; readonly controls: IssueListControls }): React.JSX.Element {
-  const isFiltered = controls.priority !== '' || controls.sortBy !== 'deadline';
+  const isFiltered = controls.priority !== '' || controls.sortBy !== 'newest';
   return (
     <form method="get" className={styles.toolbar} aria-label="Filter and sort issues">
       <div>
@@ -49,6 +49,7 @@ function IssueControls({ projectId, controls }: { readonly projectId: string; re
       <div>
         <label htmlFor="issues-sort">Sort by</label>
         <select id="issues-sort" name="sort" defaultValue={controls.sortBy}>
+          <option value="newest">Newest first</option>
           <option value="deadline">Deadline</option>
           <option value="priority">Priority, then deadline</option>
         </select>
@@ -65,7 +66,7 @@ export function IssuesScreen({
   projectId,
   open,
   resolved,
-  controls = { priority: '', sortBy: 'deadline' },
+  controls = { priority: '', sortBy: 'newest' },
   planToday,
   waiting = [],
   schedule,

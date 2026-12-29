@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyFormat, continueList, insertAt } from './markdown-edit.ts';
+import { applyFormat, collapseTokens, continueList, expandTokens, insertAt, removeToken } from './markdown-edit.ts';
 
 describe('description editor (BR-63)', () => {
   it('BR-63: bold, italic, code and link wrap the selection, or insert a selected placeholder', () => {
@@ -32,5 +32,20 @@ describe('description editor (BR-63)', () => {
   it('BR-63: a file link goes in at the cursor, spaced from the words around it', () => {
     expect(insertAt('see here', 3, 3, '[Image: a.png](u)')).toEqual({ value: 'see [Image: a.png](u) here', start: 21, end: 21 });
     expect(insertAt('', 0, 0, '[Image: a.png](u)').value).toBe('[Image: a.png](u)');
+  });
+
+  it('BR-63: image tokens become links when sent, back to tokens when echoed, and go when the image is removed', () => {
+    const files = [
+      { label: 'Image 1', url: 'https://w.example/media/a.png' },
+      { label: 'Image 10', url: 'https://w.example/media/j.png' },
+    ];
+    const text = 'Step 2 [Image 1] fails; see [Image 10] and [Image 1]';
+    const sent = expandTokens(text, files);
+    expect(sent).toBe('Step 2 [Image 1](https://w.example/media/a.png) fails; see [Image 10](https://w.example/media/j.png) and [Image 1](https://w.example/media/a.png)');
+    expect(expandTokens(sent, files)).toBe(sent);
+    expect(collapseTokens(sent, files)).toBe(text);
+    expect(removeToken(text, 'Image 1')).toBe('Step 2 fails; see [Image 10] and');
+    expect(removeToken('[Image 1]\nnext', 'Image 1')).toBe('\nnext');
+    expect(removeToken('[Image 1] [Image 2]', 'Image 1')).toBe('[Image 2]');
   });
 });

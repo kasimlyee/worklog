@@ -25,7 +25,8 @@ export default async function IssuesPage({ params, searchParams }: PageProps<'/p
   const query = await searchParams;
   const requested = param(query, 'priority');
   const priority = isPriority(requested) ? requested : null;
-  const sortBy = param(query, 'sort') === 'priority' ? 'priority' : 'deadline';
+  const sort = param(query, 'sort');
+  const sortBy = sort === 'priority' || sort === 'deadline' ? sort : 'newest';
   const issues = arrangeIssues(await listIssues(appDatabase(), project.id, appToday()), { priority, sortBy }).map(toIssueVM);
   const github = await getGithubSettings(appDatabase(), project.id);
   const owner = session.role === 'owner';

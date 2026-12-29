@@ -30,7 +30,7 @@ const png = (name: string): File => new File(['png'], name, { type: 'image/png' 
 const description = (): HTMLTextAreaElement => screen.getByLabelText<HTMLTextAreaElement>('Description (optional)');
 
 describe('report an issue form (BR-63)', () => {
-  it('BR-63: uploads each image as it is chosen, with progress, links it in the description, then reports their keys and the owner’s fields', async () => {
+  it('BR-63: uploads each image as it is chosen, with progress, puts its [Image N] token in the description, then reports their keys, the links and the owner’s fields', async () => {
     const upload = vi.fn<Uploader>((_url, _file, onProgress) => {
       onProgress(0.5);
       return Promise.resolve(true);
@@ -56,10 +56,11 @@ describe('report an issue form (BR-63)', () => {
 
     expect(screen.getByRole('img', { name: 'Preview of shot.png' })).toBeDefined();
     await waitFor(() => {
-      expect(screen.getAllByText(/uploaded/)).toHaveLength(3);
+      expect(screen.getAllByText('Uploaded')).toHaveLength(3);
     });
-    expect(description().value).toContain('Before [Image: shot.png](https://w.example/media/reports/2026-12/k0.png)');
-    expect(description().value).toContain('[Image: two.png](https://w.example/media/reports/2026-12/k1.png)');
+    expect(description().value).toBe('Before [Image 1] [Image 2] after');
+    expect(screen.getByRole('listitem', { name: 'Image 2: two.png' })).toBeDefined();
+    expect(screen.getByRole('listitem', { name: 'Video 1: clip.mp4' })).toBeDefined();
     expect(prepare).toHaveBeenCalledWith({ kind: 'image', contentType: 'image/png', size: 3 });
     expect(upload.mock.calls.map((call) => call[1].name)).toEqual(['shot.png', 'two.png', 'clip.mp4']);
     await userEvent.click(screen.getByRole('button', { name: 'Report on GitHub' }));
@@ -69,7 +70,9 @@ describe('report an issue form (BR-63)', () => {
     });
     expect(sent[0]?.getAll('imageKeys')).toEqual(['reports/2026-12/k0.png', 'reports/2026-12/k1.png']);
     expect(sent[0]?.getAll('videoKeys')).toEqual(['reports/2026-12/k2.mp4']);
-    expect(sent[0]?.get('description')).toContain('[Image: shot.png]');
+    expect(sent[0]?.get('description')).toBe(
+      'Before [Image 1](https://w.example/media/reports/2026-12/k0.png) [Image 2](https://w.example/media/reports/2026-12/k1.png) after',
+    );
     expect(sent[0]?.get('title')).toBe('Save fails');
     expect(sent[0]?.get('assignee')).toBe('sam-dev');
     expect(sent[0]?.get('targetDate')).toBe('2026-12-31');
@@ -146,15 +149,16 @@ describe('report an issue form (BR-63)', () => {
     await userEvent.upload(screen.getByLabelText('Images (optional)'), [png('a.png'), png('b.png'), png('c.png')]);
     expect(screen.getByText('A report carries at most 2 images; 1 not added.')).toBeDefined();
     expect(screen.getByText('2 images attached, the most a report can carry.')).toBeDefined();
-    await waitFor(() => {
-      expect(description().value).toContain('[Image: b.png]');
-    });
+    expect(description().value).toBe('[Image 1] [Image 2]');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Remove a.png' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Image 1 (a.png)' }));
     expect(screen.queryByRole('img', { name: 'Preview of a.png' })).toBeNull();
-    expect(description().value).not.toContain('a.png');
-    expect(description().value).toContain('[Image: b.png]');
+    expect(description().value).toBe('[Image 2]');
     expect(screen.getByText(/Drop images here/)).toBeDefined();
+
+    // A new image takes a new number: [Image 2] still means b.png.
+    await userEvent.upload(screen.getByLabelText('Images (optional)'), png('d.png'));
+    expect(screen.getByRole('listitem', { name: 'Image 3: d.png' })).toBeDefined();
   });
 
   it('BR-63: a failed upload is shown on its file, blocks reporting, and can be retried', async () => {
@@ -173,10 +177,29 @@ describe('report an issue form (BR-63)', () => {
 
     works = true;
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText(/uploaded/)).toBeDefined();
+    expect(await screen.findByText('Uploaded')).toBeDefined();
     await userEvent.click(screen.getByRole('button', { name: 'Report on GitHub' }));
     await waitFor(() => {
       expect(report).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('BR-63: Preview shows the images as links, and a failed report gives the text back with its tokens', async () => {
+    const report = vi.fn<FormAction>((_state, formData) => {
+      const sent = formData.get('description');
+      return Promise.resolve({ status: 'error', message: 'Please correct the highlighted fields.', fieldErrors: { title: 'Enter a title.' }, values: { description: typeof sent === 'string' ? sent : '' } });
+    });
+    const shown = vi.fn<PreviewMarkdown>(() => Promise.resolve('<p>ok</p>'));
+    render(<IssueReportForm repositories={repositories} limits={limits} owner={null} prepare={preparing()} preview={shown} report={report} upload={() => Promise.resolve(true)} />);
+
+    await userEvent.upload(screen.getByLabelText('Images (optional)'), png('a.png'));
+    expect(await screen.findByText('Uploaded')).toBeDefined();
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(shown).toHaveBeenLastCalledWith('[Image 1](https://w.example/media/reports/2026-12/k0.png)');
+    await userEvent.click(screen.getByRole('button', { name: 'Write' }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Report on GitHub' }));
+    expect(await screen.findAllByText('Enter a title.')).not.toHaveLength(0);
+    expect(description().value).toBe('[Image 1]');
   });
 });
