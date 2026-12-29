@@ -22,11 +22,15 @@ export type PlainAction = (formData: FormData) => Promise<void>;
 export const idleForm: FormState = { status: 'idle' };
 
 /** BR-63: where the browser may upload one file, or why it may not. */
-export type UploadTicket = { readonly ok: true; readonly key: string; readonly uploadUrl: string } | { readonly ok: false; readonly message: string };
+/** `viewUrl`: the file's Worklog address, linked in the description. */
+export type UploadTicket = { readonly ok: true; readonly key: string; readonly uploadUrl: string; readonly viewUrl: string } | { readonly ok: false; readonly message: string };
 
 /** BR-63: what the browser may attach, checked before uploading (the server checks again). */
 export type MediaLimitsVM = Readonly<
-  Record<'image' | 'video', { readonly accept: readonly string[]; readonly maxBytes: number; readonly label: string; readonly formats: string }>
+  Record<'image' | 'video', { readonly accept: readonly string[]; readonly maxBytes: number; readonly label: string; readonly formats: string; readonly max: number }>
 >;
+
+/** BR-63: the description rendered as Markdown, for the editor's Preview. */
+export type PreviewMarkdown = (source: string) => Promise<string>;
 
 export type PrepareUpload = (input: { readonly kind: 'image' | 'video'; readonly contentType: string; readonly size: number }) => Promise<UploadTicket>;

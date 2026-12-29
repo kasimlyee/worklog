@@ -9,7 +9,7 @@ import { getReportForm, mediaDownloadUrl, prepareUpload, reportIssue, type Issue
 
 const r2 = { accountId: 'a'.repeat(32), accessKeyId: 'key', secretAccessKey: 'secret', bucket: 'worklog-media' };
 const owner = 42;
-const ids = ['11111111-2222-4333-8444-555555555555', '66666666-7777-4888-8999-000000000000'];
+const ids = ['11111111-2222-4333-8444-555555555555', '66666666-7777-4888-8999-000000000000', 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'];
 
 type Overrides = {
   readonly stored?: Readonly<Record<string, { size: number; type: string }>>;
@@ -79,6 +79,7 @@ function fakes(overrides: Overrides = {}) {
 const linked = async () => (await aProject(testDb(), { githubOwner: 'acme', githubProjectNumber: 2, githubSince: '2026-12-18' })).id;
 const imageKey = `reports/2026-12/${ids[0] ?? ''}.png`;
 const videoKey = `reports/2026-12/${ids[1] ?? ''}.mp4`;
+const secondImageKey = `reports/2026-12/${ids[2] ?? ''}.webp`;
 
 describe('reporting an issue', () => {
   it('BR-63: offers the GitHub Project’s repositories, and explains when it cannot', async () => {
@@ -99,32 +100,60 @@ describe('reporting an issue', () => {
 
     const prepared = prepareUpload(deps, { kind: 'image', contentType: 'image/png', size: 5000 });
     expect(prepared.ok && prepared.value.key).toBe(imageKey);
+    expect(prepared.ok && prepared.value.viewUrl).toBe(`https://worklog.example.com/media/${imageKey}`);
     expect(prepared.ok && new URL(prepared.value.uploadUrl).searchParams.get('X-Amz-SignedHeaders')).toBe('content-type;host');
     expect(prepareUpload(deps, { kind: 'video', contentType: 'video/mp4', size: 200 * 1024 * 1024 })).toEqual({
       ok: false, error: { code: 'invalid', fieldErrors: { video: 'The video is larger than 100 MB.' } },
     });
   });
 
-  it('BR-63: opens the issue with links to its files, puts it on the GitHub Project and keeps the report', async () => {
-    const { deps, created, added } = fakes({ stored: { [imageKey]: { size: 5000, type: 'image/png' }, [videoKey]: { size: 9_000_000, type: 'video/mp4' } } });
+  it('BR-63: opens the issue with links to its files (not again for images the description links), puts it on the GitHub Project and keeps the report', async () => {
+    const { deps, created, added } = fakes({
+      stored: {
+        [imageKey]: { size: 5000, type: 'image/png' },
+        [videoKey]: { size: 9_000_000, type: 'video/mp4' },
+        [secondImageKey]: { size: 7000, type: 'image/webp' },
+      },
+    });
     const projectId = await linked();
     await insertMember(testDb(), { githubUserId: 77, githubLogin: 'sam-dev' });
     await aPerson(testDb(), { name: 'Sam', githubLogin: 'Sam-Dev' });
+    const description = `Tap save twice: [Image: a.png](https://worklog.example.com/media/${imageKey})`;
 
-    const result = await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: ' Save fails ', description: 'Tap save twice.', imageKey, videoKey });
+    const result = await reportIssue(deps, projectId, '77', { repository: 'acme/app', title: ' Save fails ', description, imageKeys: [imageKey, secondImageKey], videoKeys: [videoKey] });
 
     expect(result).toEqual({ ok: true, value: { url: 'https://github.com/acme/app/issues/12', onProject: true, assigned: null, dated: null, prioritised: null, typed: null, parts: [] } });
     expect(created).toEqual([{
       repo: 'acme/app',
       title: 'Save fails',
-      body: `Tap save twice.\n\n**Image:** https://worklog.example.com/media/${imageKey}\n\n**Video:** https://worklog.example.com/media/${videoKey}\n\n_Reported by Sam via Worklog. Files open for signed-in Worklog users._`,
+      body: `${description}\n\n**Image:** https://worklog.example.com/media/${secondImageKey}\n\n**Video:** https://worklog.example.com/media/${videoKey}\n\n_Reported by Sam via Worklog. Files open for signed-in Worklog users._`,
     }]);
     expect(added).toEqual([{ org: 'acme', number: 2, issueId: 9001 }]);
+    // The first image and video stay in the old columns too, for an older build.
     expect(await testDb().selectFrom('issueReports').select(['repository', 'githubIssueUrl', 'imageKey', 'videoKey', 'reportedBy']).execute()).toEqual([
       { repository: 'acme/app', githubIssueUrl: 'https://github.com/acme/app/issues/12', imageKey, videoKey, reportedBy: '77' },
     ]);
+    expect(await testDb().selectFrom('issueReportMedia').select(['key', 'kind', 'position']).orderBy('kind').orderBy('position').execute()).toEqual([
+      { key: imageKey, kind: 'image', position: 0 },
+      { key: secondImageKey, kind: 'image', position: 1 },
+      { key: videoKey, kind: 'video', position: 0 },
+    ]);
     expect(await mediaDownloadUrl(deps, imageKey)).toContain('X-Amz-Signature=');
+    expect(await mediaDownloadUrl(deps, secondImageKey)).toContain('X-Amz-Signature=');
     expect(await mediaDownloadUrl(deps, `reports/2026-12/${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}.png`)).toBeNull();
+  });
+
+  it('BR-63: a file already in a report cannot be attached again, and a report an older build wrote still serves its files', async () => {
+    const { deps } = fakes({ stored: { [imageKey]: { size: 5000, type: 'image/png' } } });
+    const projectId = await linked();
+    await reportIssue(deps, projectId, String(owner), { repository: 'acme/app', title: 'x', imageKeys: [imageKey] });
+
+    expect(await reportIssue(deps, projectId, String(owner), { repository: 'acme/app', title: 'y', imageKeys: [imageKey] })).toEqual({
+      ok: false, error: { code: 'invalid', fieldErrors: { image: 'Attach the image again.' } },
+    });
+
+    await testDb().insertInto('issueReports').values({ projectId, repository: 'acme/app', title: 'old', githubIssueUrl: 'https://github.com/acme/app/issues/1', videoKey, reportedBy: '42' }).execute();
+    expect(await mediaDownloadUrl(deps, videoKey)).toContain('X-Amz-Signature=');
   });
 
   it('BR-63: the owner is named by REPORT_AUTHOR_NAME, and a report needs no files', async () => {
@@ -240,9 +269,10 @@ describe('reporting an issue', () => {
     ['a priority not on the list', { repository: 'acme/app', title: 'x', priority: 'asap' }, { priority: 'Choose a priority from the list.' }],
     ['a type not on the list', { repository: 'acme/app', title: 'x', kind: 'epic' }, { kind: 'Choose a type from the list.' }],
     ['a repository not on the GitHub Project', { repository: 'acme/other', title: 'x' }, { repository: 'Choose one of the project’s repositories.' }],
-    ['a file that never arrived', { repository: 'acme/app', title: 'x', imageKey }, { image: 'The image did not finish uploading. Attach it again.' }],
-    ['a key the server did not give', { repository: 'acme/app', title: 'x', imageKey: 'other/thing.png' }, { image: 'Attach the image again.' }],
-    ['an image sent under the video', { repository: 'acme/app', title: 'x', videoKey: imageKey }, { video: 'Attach the video again.' }],
+    ['a file that never arrived', { repository: 'acme/app', title: 'x', imageKeys: [imageKey] }, { image: 'The image did not finish uploading. Attach it again.' }],
+    ['a key the server did not give', { repository: 'acme/app', title: 'x', imageKeys: ['other/thing.png'] }, { image: 'Attach the image again.' }],
+    ['an image sent under the video', { repository: 'acme/app', title: 'x', videoKeys: [imageKey] }, { video: 'Attach the video again.' }],
+    ['more than 3 videos', { repository: 'acme/app', title: 'x', videoKeys: ['a', 'b', 'c', 'd'] }, { video: 'Attach at most 3 videos.' }],
   ])('BR-63: refuses %s and opens nothing', async (_label, input, fieldErrors) => {
     const { deps, created } = fakes();
     const projectId = await linked();
@@ -251,10 +281,19 @@ describe('reporting an issue', () => {
     expect(created).toEqual([]);
   });
 
+  it('BR-63: refuses the same image attached twice', async () => {
+    const { deps, created } = fakes({ stored: { [imageKey]: { size: 5000, type: 'image/png' } } });
+
+    expect(await reportIssue(deps, await linked(), String(owner), { repository: 'acme/app', title: 'x', imageKeys: [imageKey, imageKey] })).toEqual({
+      ok: false, error: { code: 'invalid', fieldErrors: { image: 'Each image is attached once.' } },
+    });
+    expect(created).toEqual([]);
+  });
+
   it('BR-63: refuses an upload larger than allowed, checked on the stored object', async () => {
     const { deps, created } = fakes({ stored: { [imageKey]: { size: 50 * 1024 * 1024, type: 'image/png' } } });
 
-    expect(await reportIssue(deps, await linked(), String(owner), { repository: 'acme/app', title: 'x', imageKey })).toEqual({
+    expect(await reportIssue(deps, await linked(), String(owner), { repository: 'acme/app', title: 'x', imageKeys: [imageKey] })).toEqual({
       ok: false, error: { code: 'invalid', fieldErrors: { image: 'The image is larger than 10 MB.' } },
     });
     expect(created).toEqual([]);

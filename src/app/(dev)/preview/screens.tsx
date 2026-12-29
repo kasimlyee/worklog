@@ -13,7 +13,7 @@ import { ReportsScreen } from '#src/ui/components/reports-screen.tsx';
 import { PageHeader } from '#src/ui/components/page-header.tsx';
 import { PeopleScreen, PullRequestsScreen, SettingsScreen } from '#src/ui/components/settings-screens.tsx';
 import { SignInScreen } from '#src/ui/components/sign-in-screen.tsx';
-import { previewFormAction as form, previewPlainAction as plain, previewPrepareUpload } from './actions.ts';
+import { previewFormAction as form, previewPlainAction as plain, previewMarkdown, previewPrepareUpload } from './actions.ts';
 
 /** `bare`: no app shell. `global`: not inside a project, so no project navigation. */
 type Preview = { readonly element: React.JSX.Element; readonly bare?: boolean; readonly global?: boolean };
@@ -50,11 +50,12 @@ export const screens: Readonly<Record<string, Preview>> = {
       <IssueReportForm
         repositories={['acme/Admin', 'acme/media', 'acme/brokers', 'acme/app', 'acme/server', 'acme/roofs_android_client'].map((name) => ({ value: name, label: name }))}
         limits={{
-          image: { accept: ['image/png'], maxBytes: 10_000_000, label: '10 MB', formats: 'PNG' },
-          video: { accept: ['video/mp4'], maxBytes: 100_000_000, label: '100 MB', formats: 'MP4' },
+          image: { accept: ['image/png'], maxBytes: 10_000_000, label: '10 MB', formats: 'PNG', max: 10 },
+          video: { accept: ['video/mp4'], maxBytes: 100_000_000, label: '100 MB', formats: 'MP4', max: 3 },
         }}
         owner={{ assignees: [{ value: 'sam-dev', label: 'Sam (sam-dev)' }] }}
         prepare={previewPrepareUpload}
+        preview={previewMarkdown}
         report={form}
       />
       </>

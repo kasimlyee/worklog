@@ -37,3 +37,8 @@ export async function previewPrepareUpload(): Promise<UploadTicket> {
   guard();
   return await Promise.resolve({ ok: false, message: 'Uploads are off in previews.' });
 }
+
+export async function previewMarkdown(source: string): Promise<string> {
+  guard();
+  return await Promise.resolve(source === '' ? '' : '<p>The preview renders here.</p>');
+}

@@ -7,10 +7,12 @@
  */
 
 import Image from 'next/image';
-import { useEffect, useMemo, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import type { Option } from '#src/ui/view-models/common.ts';
-import type { FormAction, FormState, MediaLimitsVM, PrepareUpload } from '#src/ui/view-models/forms.ts';
-import { ActionForm, SelectField, TextAreaField, TextField, useFormField } from './form.tsx';
+import { insertAt } from '#src/lib/markdown-edit.ts';
+import type { FormAction, FormState, MediaLimitsVM, PrepareUpload, PreviewMarkdown } from '#src/ui/view-models/forms.ts';
+import { ActionForm, SelectField, TextField, useFormField } from './form.tsx';
+import { applyEdit, MarkdownEditor } from './markdown-editor.tsx';
 
 type Kind = 'image' | 'video';
 
@@ -67,43 +69,105 @@ function usePreview(file: File | null): string | null {
   return url;
 }
 
+/** A chosen file: uploading (no key yet), uploaded (key), or failed (problem). */
+type Attachment = {
+  readonly id: number;
+  readonly kind: Kind;
+  readonly file: File;
+  readonly progress: number | null;
+  readonly key: string | null;
+  readonly viewUrl: string | null;
+  readonly problem: string | null;
+};
+
+/** How an image is linked in the description: brackets in its name would end the link early. */
+function imageLink(attachment: Attachment): string {
+  return `[Image: ${attachment.file.name.replace(/[[\]]/g, '')}](${attachment.viewUrl ?? ''})`;
+}
+
+function AttachmentRow({
+  attachment,
+  onRemove,
+  onRetry,
+}: {
+  readonly attachment: Attachment;
+  readonly onRemove: () => void;
+  readonly onRetry: () => void;
+}): React.JSX.Element {
+  const { kind, file, progress, key, problem } = attachment;
+  const preview = usePreview(file);
+  return (
+    <li className="grid gap-2 rounded-md border border-line p-2" aria-label={`Chosen ${kind} ${file.name}`}>
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        {preview === null ? null : kind === 'image' ? (
+          // A local blob preview: nothing to optimise.
+          <Image src={preview} alt={`Preview of ${file.name}`} width={96} height={64} unoptimized className="h-16 w-24 rounded object-cover" />
+        ) : (
+          <video src={preview} muted className="h-16 w-24 rounded object-cover" aria-label={`Preview of ${file.name}`} />
+        )}
+        <span className="min-w-0 grow break-all">
+          {file.name} <span className="text-muted">({sizeLabel(file.size)})</span>
+          {key === null || problem !== null ? null : <span className="text-muted"> · uploaded</span>}
+        </span>
+        {problem === null ? null : (
+          <button type="button" data-size="small" onClick={onRetry}>
+            Retry
+          </button>
+        )}
+        <button type="button" data-size="small" onClick={onRemove} aria-label={`Remove ${file.name}`}>
+          Remove
+        </button>
+      </div>
+      {progress === null ? null : (
+        <progress max={1} value={progress} aria-label={`Uploading ${file.name}`} className="w-full">
+          {Math.round(progress * 100)}%
+        </progress>
+      )}
+      {problem === null ? null : <p className="text-sm font-semibold text-danger-fg">{problem}</p>}
+    </li>
+  );
+}
+
 function MediaPicker({
   kind,
   label,
   limits,
-  file,
-  progress,
+  attachments,
   problem,
   onChoose,
   onRemove,
+  onRetry,
 }: {
   readonly kind: Kind;
   readonly label: string;
   readonly limits: MediaLimitsVM[Kind];
-  readonly file: File | null;
-  readonly progress: number | null;
+  readonly attachments: readonly Attachment[];
   readonly problem: string | null;
-  readonly onChoose: (file: File) => void;
-  readonly onRemove: () => void;
+  readonly onChoose: (files: readonly File[]) => void;
+  readonly onRemove: (attachment: Attachment) => void;
+  readonly onRetry: (attachment: Attachment) => void;
 }): React.JSX.Element {
   // Errors come back under the kind ("image").
   const field = useFormField(kind);
-  const preview = usePreview(file);
   const [dragging, setDragging] = useState(false);
   const error = problem ?? field.error;
+  const full = attachments.length >= limits.max;
   const drop = (event: DragEvent<HTMLElement>): void => {
     event.preventDefault();
     setDragging(false);
-    const dropped = event.dataTransfer.files[0];
-    if (dropped !== undefined) {
-      onChoose(dropped);
-    }
+    onChoose([...event.dataTransfer.files]);
   };
+  const plural = kind === 'image' ? 'images' : 'videos';
+  const hint = `${limits.formats}, up to ${limits.label} each; at most ${String(limits.max)} ${plural}.`;
   const describedBy = error === undefined ? `${field.id}-hint` : `${field.id}-hint ${field.errorId}`;
   return (
     <div className="grid content-start gap-1.5">
       <span className="font-semibold">{label}</span>
-      {file === null ? (
+      {full ? (
+        <p id={`${field.id}-hint`} className="text-sm text-muted">
+          {String(limits.max)} {plural} attached, the most a report can carry.
+        </p>
+      ) : (
         <label
           htmlFor={field.id}
           onDragOver={(event) => {
@@ -117,52 +181,44 @@ function MediaPicker({
           data-dragging={dragging ? 'true' : undefined}
           className="grid cursor-pointer place-items-center gap-1 rounded-md border-2 border-dashed border-line-strong px-4 py-6 text-center text-sm focus-within:outline focus-within:outline-2 data-[dragging=true]:border-accent data-[dragging=true]:bg-accent-soft"
         >
-          <span className="font-semibold">Drop {kind === 'image' ? 'an image' : 'a video'} here, or click to choose</span>
+          <span className="font-semibold">Drop {plural} here, or click to choose</span>
           <span id={`${field.id}-hint`} className="text-xs text-muted">
-            {limits.formats}, up to {limits.label}.
+            {hint}
           </span>
           <input
             key={field.key}
             id={field.id}
             type="file"
+            multiple
             accept={limits.accept.join(',')}
             className="visually-hidden"
             aria-label={label}
             aria-invalid={error === undefined ? undefined : true}
             aria-describedby={describedBy}
             onChange={(event) => {
-              const chosen = event.currentTarget.files?.[0];
-              if (chosen !== undefined) {
-                onChoose(chosen);
-              }
+              const input = event.currentTarget;
+              onChoose([...(input.files ?? [])]);
+              // The same file can be chosen again after it is removed.
+              input.value = '';
             }}
           />
         </label>
-      ) : (
-        <div className="grid gap-2 rounded-md border border-line p-3" aria-label={`Chosen ${kind}`} role="group">
-          {preview === null ? null : kind === 'image' ? (
-            // A local blob preview: nothing to optimise.
-            <Image src={preview} alt={`Preview of ${file.name}`} width={384} height={192} unoptimized className="max-h-48 w-auto rounded object-contain" />
-          ) : (
-            <video src={preview} controls muted className="max-h-48 rounded" aria-label={`Preview of ${file.name}`} />
-          )}
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="grow break-all">
-              {file.name} <span className="text-muted">({sizeLabel(file.size)})</span>
-            </span>
-            <button type="button" data-size="small" onClick={onRemove} disabled={progress !== null}>
-              Remove
-            </button>
-          </div>
-          {progress === null ? null : (
-            <progress max={1} value={progress} aria-label={`Uploading the ${kind}`} className="w-full">
-              {Math.round(progress * 100)}%
-            </progress>
-          )}
-          <span id={`${field.id}-hint`} className="visually-hidden">
-            {limits.formats}, up to {limits.label}.
-          </span>
-        </div>
+      )}
+      {attachments.length === 0 ? null : (
+        <ul className="grid gap-2" aria-label={`Chosen ${plural}`}>
+          {attachments.map((attachment) => (
+            <AttachmentRow
+              key={attachment.id}
+              attachment={attachment}
+              onRemove={() => {
+                onRemove(attachment);
+              }}
+              onRetry={() => {
+                onRetry(attachment);
+              }}
+            />
+          ))}
+        </ul>
       )}
       {error === undefined ? null : (
         <p id={field.errorId} className="text-sm font-semibold text-danger-fg">
@@ -242,6 +298,7 @@ export function IssueReportForm({
   limits,
   owner,
   prepare,
+  preview,
   report,
   upload = xhrUpload,
 }: {
@@ -250,53 +307,110 @@ export function IssueReportForm({
   /** Only the owner assigns, dates and prioritises; members' reports wait for that (BR-63). */
   readonly owner: { readonly assignees: readonly Option[] } | null;
   readonly prepare: PrepareUpload;
+  readonly preview: PreviewMarkdown;
   readonly report: FormAction;
   readonly upload?: Uploader;
 }): React.JSX.Element {
-  const [files, setFiles] = useState<Record<Kind, File | null>>({ image: null, video: null });
-  const [progress, setProgress] = useState<Record<Kind, number | null>>({ image: null, video: null });
+  const [attachments, setAttachments] = useState<readonly Attachment[]>([]);
   const [problems, setProblems] = useState<Record<Kind, string | null>>({ image: null, video: null });
+  const description = useRef<HTMLTextAreaElement | null>(null);
+  const nextId = useRef(0);
 
-  const choose = (kind: Kind, file: File): void => {
+  const change = (id: number, patch: Partial<Attachment>): void => {
+    setAttachments((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  };
+
+  /** Links an uploaded image where the description's cursor was (at the end if never used). */
+  const linkImage = (attachment: Attachment): void => {
+    const textarea = description.current;
+    if (textarea === null) {
+      return;
+    }
+    const snippet = imageLink(attachment);
+    const { value } = textarea;
+    applyEdit(
+      textarea,
+      textarea.dataset['touched'] === 'true'
+        ? insertAt(value, textarea.selectionStart, textarea.selectionEnd, snippet)
+        : { value: value === '' ? snippet : `${value}\n${snippet}`, start: value.length + snippet.length + 1, end: value.length + snippet.length + 1 },
+    );
+  };
+
+  const send = async (attachment: Attachment): Promise<void> => {
+    const { id, kind, file } = attachment;
+    change(id, { problem: null, progress: 0 });
+    const ticket = await prepare({ kind, contentType: file.type, size: file.size });
+    if (!ticket.ok) {
+      change(id, { problem: ticket.message, progress: null });
+      return;
+    }
+    const arrived = await upload(ticket.uploadUrl, file, (fraction) => {
+      change(id, { progress: fraction });
+    });
+    if (!arrived) {
+      change(id, { problem: `${file.name} could not be uploaded. Try again.`, progress: null });
+      return;
+    }
+    const done = { ...attachment, key: ticket.key, viewUrl: ticket.viewUrl, problem: null, progress: null };
+    change(id, done);
+    if (kind === 'image') {
+      linkImage(done);
+    }
+  };
+
+  const choose = (kind: Kind, files: readonly File[]): void => {
     const rule = limits[kind];
-    const problem = !rule.accept.includes(file.type)
-      ? `The ${kind} must be ${rule.formats}.`
-      : file.size > rule.maxBytes
-        ? `The ${kind} is larger than ${rule.label}.`
-        : null;
+    const room = rule.max - attachments.filter((item) => item.kind === kind).length;
+    const wrongType = files.find((file) => !rule.accept.includes(file.type));
+    const tooLarge = files.find((file) => file.size > rule.maxBytes);
+    const fitting = files.filter((file) => rule.accept.includes(file.type) && file.size <= rule.maxBytes);
+    const added = fitting.slice(0, Math.max(0, room)).map((file): Attachment => ({ id: nextId.current++, kind, file, progress: 0, key: null, viewUrl: null, problem: null }));
+    const problem =
+      wrongType !== undefined
+        ? `${wrongType.name}: the ${kind} must be ${rule.formats}.`
+        : tooLarge !== undefined
+          ? `${tooLarge.name} is larger than ${rule.label}.`
+          : fitting.length > added.length
+            ? `A report carries at most ${String(rule.max)} ${kind}s; ${String(fitting.length - added.length)} not added.`
+            : null;
     setProblems((current) => ({ ...current, [kind]: problem }));
-    setFiles((current) => ({ ...current, [kind]: problem === null ? file : null }));
+    setAttachments((current) => [...current, ...added]);
+    for (const attachment of added) {
+      void send(attachment);
+    }
+  };
+
+  const remove = (attachment: Attachment): void => {
+    setAttachments((current) => current.filter((item) => item.id !== attachment.id));
+    setProblems((current) => ({ ...current, [attachment.kind]: null }));
+    const textarea = description.current;
+    if (attachment.kind === 'image' && attachment.viewUrl !== null && textarea !== null) {
+      textarea.value = textarea.value.replace(imageLink(attachment), '');
+    }
   };
 
   const submit: FormAction = async (previous, formData) => {
     for (const kind of kinds) {
-      const file = files[kind];
-      if (file === null) {
-        continue;
+      const mine = attachments.filter((item) => item.kind === kind);
+      if (mine.some((item) => item.problem !== null)) {
+        return failed(formData, kind, `Retry or remove the ${kind}s that did not upload.`);
       }
-      const ticket = await prepare({ kind, contentType: file.type, size: file.size });
-      if (!ticket.ok) {
-        return failed(formData, kind, ticket.message);
+      if (mine.some((item) => item.key === null)) {
+        return failed(formData, kind, `Wait for the ${kind}s to finish uploading.`);
       }
-      setProgress((current) => ({ ...current, [kind]: 0 }));
-      const arrived = await upload(ticket.uploadUrl, file, (fraction) => {
-        setProgress((current) => ({ ...current, [kind]: fraction }));
-      });
-      setProgress((current) => ({ ...current, [kind]: null }));
-      if (!arrived) {
-        return failed(formData, kind, `The ${kind} could not be uploaded. Try again.`);
+      for (const item of mine) {
+        formData.append(`${kind}Keys`, item.key ?? '');
       }
-      formData.set(`${kind}Key`, ticket.key);
     }
     const result = await report(previous, formData);
     if (result.status === 'success') {
-      setFiles({ image: null, video: null });
+      setAttachments([]);
     }
     return result;
   };
 
   return (
-    <ActionForm action={submit} submitLabel="Report on GitHub" pendingLabel="Uploading and reporting…" label="Report an issue">
+    <ActionForm action={submit} submitLabel="Report on GitHub" pendingLabel="Reporting…" label="Report an issue">
       <SelectField name="repository" label="Repository" options={repositories} emptyLabel="Choose a repository" />
       <TextField name="title" label="Title" required maxLength={256} wide />
       <SelectField
@@ -309,7 +423,7 @@ export function IssueReportForm({
         ]}
         emptyLabel="Not set"
       />
-      <TextAreaField name="description" label="Description (optional)" maxLength={10000} />
+      <MarkdownEditor name="description" label="Description (optional)" maxLength={10000} textareaRef={description} preview={preview} />
       <AlsoOpenIn repositories={repositories} assignees={owner?.assignees ?? null} />
       {owner === null ? null : (
         <>
@@ -333,17 +447,16 @@ export function IssueReportForm({
         <MediaPicker
           key={kind}
           kind={kind}
-          label={kind === 'image' ? 'Image (optional)' : 'Video (optional)'}
+          label={kind === 'image' ? 'Images (optional)' : 'Videos (optional)'}
           limits={limits[kind]}
-          file={files[kind]}
-          progress={progress[kind]}
+          attachments={attachments.filter((item) => item.kind === kind)}
           problem={problems[kind]}
-          onChoose={(file) => {
-            choose(kind, file);
+          onChoose={(files) => {
+            choose(kind, files);
           }}
-          onRemove={() => {
-            setFiles((current) => ({ ...current, [kind]: null }));
-            setProblems((current) => ({ ...current, [kind]: null }));
+          onRemove={remove}
+          onRetry={(attachment) => {
+            void send(attachment);
           }}
         />
       ))}

@@ -3,6 +3,7 @@
 import { appIssueReportDeps } from '#src/server/app-context.ts';
 import { requireSession } from '#src/server/auth/next-session.ts';
 import { errorMessage } from '#src/server/services/errors.ts';
+import { renderMarkdown } from '#src/server/services/markdown.ts';
 import { prepareUpload, reportIssue } from '#src/server/services/issue-reports.ts';
 import type { LinkedPart } from '#src/server/services/github-issues.ts';
 import type { FormState, UploadTicket } from '#src/ui/view-models/forms.ts';
@@ -13,16 +14,22 @@ export async function prepareUploadAction(_projectId: string, input: { readonly 
   await requireSession();
   const result = prepareUpload(appIssueReportDeps(), input);
   if (result.ok) {
-    return { ok: true, key: result.value.key, uploadUrl: result.value.uploadUrl };
+    return { ok: true, key: result.value.key, uploadUrl: result.value.uploadUrl, viewUrl: result.value.viewUrl };
   }
   const { error } = result;
   return { ok: false, message: error.code === 'invalid' ? (Object.values(error.fieldErrors)[0] ?? errorMessage(error)) : errorMessage(error) };
 }
 
+/** BR-63: the description as Worklog renders Markdown (the same safe renderer as notes). */
+export async function previewDescriptionAction(source: string): Promise<string> {
+  await requireSession();
+  return renderMarkdown(typeof source === 'string' ? source.slice(0, 10000) : '');
+}
+
 /** BR-63, BR-64 */
 export async function reportIssueAction(projectId: string, _previous: FormState, formData: FormData): Promise<FormState> {
   const session = await requireSession();
-  const result = await reportIssue(appIssueReportDeps(), projectId, session.githubUserId, formObject(formData, ['alsoIn']));
+  const result = await reportIssue(appIssueReportDeps(), projectId, session.githubUserId, formObject(formData, ['alsoIn', 'imageKeys', 'videoKeys']));
   if (!result.ok) {
     return toFormState(result, formData, null);
   }

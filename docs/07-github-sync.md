@@ -51,7 +51,7 @@ link the new project, and sync. The new project copies the work again from `gith
 
 ## Reporting an issue (BR-63)
 
-*Issues → Report on GitHub* opens an issue in one of the GitHub Project's repositories and adds it to the GitHub Project. This is the one thing Worklog writes to GitHub. Images and videos are uploaded by the browser to a private Cloudflare R2 bucket with presigned URLs (15 minutes to upload, 10 minutes to view) and linked in the issue as `{APP_URL}/media/…`, which needs a Worklog sign-in.
+*Issues → Report on GitHub* opens an issue in one of the GitHub Project's repositories and adds it to the GitHub Project. This is the one thing Worklog writes to GitHub. Up to 10 images and 3 videos are uploaded by the browser, each as soon as it is chosen, to a private Cloudflare R2 bucket with presigned URLs (15 minutes to upload, 10 minutes to view) and linked in the issue as `{APP_URL}/media/…`, which needs a Worklog sign-in. Images are linked in the description where the cursor was; GitHub can't show them inline because it fetches images without a Worklog sign-in. The description is Markdown with formatting buttons and a Preview. Each file is a row in `issue_report_media` (migration 0013); the first image and video are also kept in `issue_reports`, so an older deploy still serves them.
 
 Anyone reporting can set the issue's **type** (Bug, Feature or Task), which the sync reads as its kind (BR-58). The owner can also assign the issue (people with a GitHub login) and set its **Target date** and **Priority** fields on the GitHub Project, so the next sync copies it (BR-54). Members cannot: their reports wait for the owner. Without them it waits under *Issues → Not scheduled yet*.
 

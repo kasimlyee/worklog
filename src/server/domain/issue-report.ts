@@ -12,6 +12,9 @@ export const mediaRules: Readonly<Record<MediaKind, { readonly types: Readonly<R
   video: { types: { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm' }, maxBytes: 100 * megabyte, label: '100 MB' },
 };
 
+/** How many files of each kind one report may carry. */
+export const mediaCounts: Readonly<Record<MediaKind, number>> = { image: 10, video: 3 };
+
 /** Why a file cannot be attached, or null when it can. */
 export function mediaProblem(kind: MediaKind, contentType: string, size: number): string | null {
   const rule = mediaRules[kind];
@@ -38,19 +41,21 @@ export function isMediaKey(kind: MediaKind, key: string): boolean {
   return ext !== undefined && Object.values(mediaRules[kind].types).includes(ext);
 }
 
-/** The GitHub issue's text: the description, links to the files, and who reported it. */
+/**
+ * The GitHub issue's text: the description, links to the files it does not already link
+ * (images are linked where they were placed in it), and who reported it.
+ */
 export function issueReportBody(report: {
   readonly description: string;
-  readonly imageUrl: string | null;
-  readonly videoUrl: string | null;
+  readonly files: readonly { readonly kind: MediaKind; readonly url: string }[];
   readonly reporter: string;
 }): string {
-  const parts = [report.description.trim()];
-  if (report.imageUrl !== null) {
-    parts.push(`**Image:** ${report.imageUrl}`);
-  }
-  if (report.videoUrl !== null) {
-    parts.push(`**Video:** ${report.videoUrl}`);
+  const description = report.description.trim();
+  const parts = [description];
+  for (const file of report.files) {
+    if (!description.includes(file.url)) {
+      parts.push(`**${file.kind === 'image' ? 'Image' : 'Video'}:** ${file.url}`);
+    }
   }
   parts.push(`_Reported by ${report.reporter} via Worklog. Files open for signed-in Worklog users._`);
   return parts.filter((part) => part !== '').join('\n\n');

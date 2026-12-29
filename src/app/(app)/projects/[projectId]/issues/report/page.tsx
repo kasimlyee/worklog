@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { appIssueReportDeps } from '#src/server/app-context.ts';
 import { requireSession } from '#src/server/auth/next-session.ts';
-import { prepareUploadAction, reportIssueAction } from '#src/server/actions/issue-reports.ts';
+import { prepareUploadAction, previewDescriptionAction, reportIssueAction } from '#src/server/actions/issue-reports.ts';
 import { getReportForm, mediaLimits } from '#src/server/services/issue-reports.ts';
 import { EmptyState } from '#src/ui/components/empty-state.tsx';
 import { IssueReportForm } from '#src/ui/components/issue-report-form.tsx';
@@ -24,6 +24,7 @@ export default async function ReportIssuePage({ params }: PageProps<'/projects/[
           limits={mediaLimits}
           owner={session.role === 'owner' ? { assignees: form.assignees.map((person) => ({ value: person.login, label: `${person.name} (${person.login})` })) } : null}
           prepare={prepareUploadAction.bind(null, project.id)}
+          preview={previewDescriptionAction}
           report={reportIssueAction.bind(null, project.id)}
         />
       ) : (

@@ -26,11 +26,16 @@ describe('issue report rules', () => {
     expect(isMediaKey('image', 'notes/secret.png')).toBe(false);
   });
 
-  it('BR-63: the issue text has the description, the file links and who reported it', () => {
-    expect(issueReportBody({ description: ' Crash on save. ', imageUrl: 'https://w.example/media/a.png', videoUrl: null, reporter: 'Sam' })).toBe(
-      'Crash on save.\n\n**Image:** https://w.example/media/a.png\n\n_Reported by Sam via Worklog. Files open for signed-in Worklog users._',
+  it('BR-63: the issue text has the description, a link to each file not already in it, and who reported it', () => {
+    const files = [
+      { kind: 'image', url: 'https://w.example/media/a.png' },
+      { kind: 'image', url: 'https://w.example/media/b.png' },
+      { kind: 'video', url: 'https://w.example/media/c.mp4' },
+    ] as const;
+    expect(issueReportBody({ description: ' Crash on save: [Image: a.png](https://w.example/media/a.png) ', files, reporter: 'Sam' })).toBe(
+      'Crash on save: [Image: a.png](https://w.example/media/a.png)\n\n**Image:** https://w.example/media/b.png\n\n**Video:** https://w.example/media/c.mp4\n\n_Reported by Sam via Worklog. Files open for signed-in Worklog users._',
     );
-    expect(issueReportBody({ description: '', imageUrl: null, videoUrl: null, reporter: 'Sam' })).toBe(
+    expect(issueReportBody({ description: '', files: [], reporter: 'Sam' })).toBe(
       '_Reported by Sam via Worklog. Files open for signed-in Worklog users._',
     );
   });

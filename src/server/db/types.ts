@@ -276,10 +276,18 @@ export type IssueReportsTable = {
   createdAt: CreatedAt;
 };
 
+export type IssueReportMediaTable = {
+  key: string;
+  reportId: string;
+  kind: 'image' | 'video';
+  position: number;
+};
+
 export type Database = {
   sessions: SessionsTable;
   members: MembersTable;
   issueReports: IssueReportsTable;
+  issueReportMedia: IssueReportMediaTable;
   projects: ProjectsTable;
   areas: AreasTable;
   people: PeopleTable;
@@ -328,6 +336,7 @@ export const schemaContract = {
     id: uuid, projectId: uuid, repository: text, title: text, githubIssueUrl: text, imageKey: textNull, videoKey: textNull,
     reportedBy: { type: 'bigint', nullable: false }, createdAt: tz,
   },
+  issueReportMedia: { key: text, reportId: uuid, kind: text, position: { type: 'smallint', nullable: false } },
   projects: {
     id: uuid, slug: text, name: text, description: text, archivedAt: tzNull,
     githubOwner: textNull, githubProjectNumber: { type: 'integer', nullable: true }, githubSince: dateNull, createdAt: tz, updatedAt: tz,

@@ -2,7 +2,7 @@ import 'server-only';
 import * as z from 'zod';
 import { ok } from '#src/lib/result.ts';
 import type { Db } from '#src/server/db/client.ts';
-import { isMediaKey, issueReportBody, mediaKey, mediaProblem, mediaRules, type MediaKind } from '#src/server/domain/issue-report.ts';
+import { isMediaKey, issueReportBody, mediaCounts, mediaKey, mediaProblem, mediaRules, type MediaKind } from '#src/server/domain/issue-report.ts';
 import { repoKey, type RepoName } from '#src/server/domain/github-work.ts';
 import type { GitHubClient } from '#src/server/github/client.ts';
 import type { ItemFieldValue, WorkClient } from '#src/server/github/work.ts';
@@ -91,9 +91,14 @@ const uploadInput = z.object({
   size: z.number().int(),
 });
 
-export type PreparedUpload = { readonly key: string; readonly uploadUrl: string; readonly contentType: string };
+export type PreparedUpload = { readonly key: string; readonly uploadUrl: string; readonly contentType: string; readonly viewUrl: string };
 
-/** A key and a 15-minute upload URL for one file, after checking its type and size. */
+const mediaUrl = (deps: Pick<IssueReportDeps, 'appUrl'>, key: string): string => `${deps.appUrl}/media/${key}`;
+
+/**
+ * A key and a 15-minute upload URL for one file, after checking its type and size, and the
+ * Worklog address it will have once a report names it (for linking it in the description).
+ */
 export function prepareUpload(deps: IssueReportDeps, input: unknown): ServiceResult<PreparedUpload> {
   if (deps.r2 === null) {
     return conflict('Reporting is not set up yet.');
@@ -110,15 +115,16 @@ export function prepareUpload(deps: IssueReportDeps, input: unknown): ServiceRes
   const now = deps.now();
   const key = mediaKey(kind, contentType, deps.newId(), now);
   const uploadUrl = presignUrl(deps.r2, { method: 'PUT', key, contentType, expiresSeconds: uploadMinutes * 60, now });
-  return ok({ key, uploadUrl, contentType });
+  return ok({ key, uploadUrl, contentType, viewUrl: mediaUrl(deps, key) });
 }
 
 const reportInput = z.object({
   repository: z.string().trim().min(1, 'Choose a repository.'),
   title: z.string().trim().min(1, 'Enter a title.').max(256, 'A title is at most 256 characters.'),
   description: z.string().trim().max(10000, 'A description is at most 10,000 characters.').default(''),
-  imageKey: z.string().trim().default(''),
-  videoKey: z.string().trim().default(''),
+  /** BR-63: the counts are checked below, so their message lands on the image or video field. */
+  imageKeys: z.array(z.string().trim()).max(50).default([]),
+  videoKeys: z.array(z.string().trim()).max(50).default([]),
   assignee: z.string().trim().default(''),
   targetDate: z.string().trim().default(''),
   priority: priorityInput,
@@ -190,7 +196,7 @@ export async function reportIssue(
   if (!parsed.ok) {
     return parsed;
   }
-  const { repository, title, description, imageKey, videoKey, assignee, targetDate, priority, kind, alsoIn } = parsed.value;
+  const { repository, title, description, imageKeys, videoKeys, assignee, targetDate, priority, kind, alsoIn } = parsed.value;
   const raw: Readonly<Record<string, unknown>> = typeof input === 'object' && input !== null ? { ...input } : {};
   const alsoAssignee = (name: string): string => {
     const value = raw[alsoAssigneeField(name)];
@@ -236,18 +242,29 @@ export async function reportIssue(
     }
     extras.push({ target: other, assignee: otherLogin });
   }
+  const media = [...imageKeys.map((key) => ({ kind: 'image' as const, key })), ...videoKeys.map((key) => ({ kind: 'video' as const, key }))];
   const errors: Record<string, string> = {};
-  for (const [kind, key] of [['image', imageKey], ['video', videoKey]] as const) {
-    const problem = key === '' ? null : await uploadProblem(deps, r2, kind, key);
-    if (problem !== null) {
-      errors[kind] = problem;
+  for (const [kindName, keys] of [['image', imageKeys], ['video', videoKeys]] as const) {
+    if (keys.length > mediaCounts[kindName]) {
+      errors[kindName] = `Attach at most ${String(mediaCounts[kindName])} ${kindName}s.`;
+    }
+  }
+  for (const [index, file] of media.entries()) {
+    const problem = media.findIndex((other) => other.key === file.key) < index
+      ? `Each ${file.kind} is attached once.`
+      : await uploadProblem(deps, r2, file.kind, file.key);
+    if (problem !== null && errors[file.kind] === undefined) {
+      errors[file.kind] = problem;
     }
   }
   if (Object.keys(errors).length > 0) {
     return invalid(errors);
   }
-  const link = (key: string): string | null => (key === '' ? null : `${deps.appUrl}/media/${key}`);
-  const body = issueReportBody({ description, imageUrl: link(imageKey), videoUrl: link(videoKey), reporter: await reporterName(deps, githubUserId) });
+  const body = issueReportBody({
+    description,
+    files: media.map((file) => ({ kind: file.kind, url: mediaUrl(deps, file.key) })),
+    reporter: await reporterName(deps, githubUserId),
+  });
   const type = kind === '' ? null : issueTypes[kind];
   const created = await deps.github.createIssue(target, {
     title,
@@ -273,9 +290,8 @@ export async function reportIssue(
     repository: fullName(target),
     title,
     githubIssueUrl: created.value.url,
-    imageKey: imageKey === '' ? null : imageKey,
-    videoKey: videoKey === '' ? null : videoKey,
     reportedBy: githubUserId,
+    media,
   });
   const assigned = login === null ? null : created.value.assignees.some((name) => name.toLowerCase() === login.toLowerCase());
   const typed = type === null ? null : created.value.type?.toLowerCase() === type.toLowerCase();
@@ -297,6 +313,6 @@ export async function mediaDownloadUrl(deps: Pick<IssueReportDeps, 'db' | 'r2' |
 
 /** BR-63: the media rules as the form shows and pre-checks them. */
 export const mediaLimits = {
-  image: { accept: Object.keys(mediaRules.image.types), maxBytes: mediaRules.image.maxBytes, label: mediaRules.image.label, formats: 'JPEG, PNG, WebP or GIF' },
-  video: { accept: Object.keys(mediaRules.video.types), maxBytes: mediaRules.video.maxBytes, label: mediaRules.video.label, formats: 'MP4, MOV or WebM' },
+  image: { accept: Object.keys(mediaRules.image.types), maxBytes: mediaRules.image.maxBytes, label: mediaRules.image.label, formats: 'JPEG, PNG, WebP or GIF', max: mediaCounts.image },
+  video: { accept: Object.keys(mediaRules.video.types), maxBytes: mediaRules.video.maxBytes, label: mediaRules.video.label, formats: 'MP4, MOV or WebM', max: mediaCounts.video },
 } as const;
