@@ -716,13 +716,16 @@ export async function repairRepeatedPullRequestNotes(
     const repairs: RepeatedNotesRepair[] = [];
     for (const entry of await selectMultiIssueEntriesWithLinkNotes(trx, projectId)) {
       const [first] = entry.links;
-      const title = entry.description.split('\n')[0] ?? '';
+      const [title = '', ...textNotes] = entry.description.split('\n');
       const same = first !== undefined && entry.links.every((link) => link.summary === first.summary && link.cause === first.cause && link.fix === first.fix);
-      const skipped = !same ? 'notes differ' : entry.description.includes('\n') ? 'text already has notes' : null;
+      const lines = first === undefined ? [] : ([['Issue', first.summary], ['Cause', first.cause], ['Fix', first.fix]] as const).flatMap(([label, text]) => (text === '' ? [] : [`${label}: ${text}`]));
+      const repaired = clip(`${title}\n${lines.join('\n')}`, entryLimit);
+      // A later sync may already have written the same notes into the text: then only the links are cleared.
+      const textHasThem = textNotes.length > 0 && entry.description === repaired;
+      const skipped = !same ? 'notes differ' : textNotes.length > 0 && !textHasThem ? 'text already has notes' : null;
       repairs.push({ entryId: entry.id, workDate: entry.workDate, title, issues: entry.links.length, skipped });
-      if (skipped === null && first !== undefined && !options.dryRun) {
-        const lines = ([['Issue', first.summary], ['Cause', first.cause], ['Fix', first.fix]] as const).flatMap(([label, text]) => (text === '' ? [] : [`${label}: ${text}`]));
-        await moveLinkNotesToEntry(trx, entry.id, clip(`${title}\n${lines.join('\n')}`, entryLimit));
+      if (skipped === null && !options.dryRun) {
+        await moveLinkNotesToEntry(trx, entry.id, repaired);
       }
     }
     return repairs;

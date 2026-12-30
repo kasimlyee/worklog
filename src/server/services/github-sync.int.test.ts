@@ -399,6 +399,13 @@ describe('github sync', () => {
     expect(after.filter((link) => link.entryId === repeatedId).every((link) => link.summary === '' && link.cause === '' && link.fix === '')).toBe(true);
     expect(after.filter((link) => link.entryId === editedId)).toEqual(before.filter((link) => link.entryId === editedId));
     expect(await repairRepeatedPullRequestNotes(testDb(), project.id, { dryRun: true })).toHaveLength(1);
+
+    // A sync that already wrote the same notes into the text: only the links are cleared.
+    await testDb().updateTable('entryIssues').set({ summary: 'asked', cause: 'differs', fix: 'done' }).where('entryId', '=', repeatedId).execute();
+    const again = await repairRepeatedPullRequestNotes(testDb(), project.id, { dryRun: false });
+    expect(again.find((row) => row.entryId === repeatedId)?.skipped).toBeNull();
+    expect((await testDb().selectFrom('entries').select('description').where('id', '=', repeatedId).executeTakeFirstOrThrow()).description).toBe('feat: many\nIssue: asked\nCause: differs\nFix: done');
+    expect((await snapshot()).filter((link) => link.entryId === repeatedId).every((link) => link.summary === '' && link.cause === '' && link.fix === '')).toBe(true);
   });
 
   it('BR-59: a published release is copied once, with the pull requests its notes list, and cannot be changed here', async () => {
