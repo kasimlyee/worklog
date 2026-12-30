@@ -18,7 +18,7 @@ import {
   countHandWrittenRows, deleteProjectWork, fillEntryNotes, finishSyncRun, hasHandWrittenPlanItem, insertPersonForLogin, insertSyncRun, selectEntryByGithubId, selectIssueArea, selectIssueAssigneeIds,
   selectIssueAssigneeLogins, selectIssueDates, selectIssueForGithub, selectIssuesByUrl, selectLinkedProjects, selectPeopleLogins,
   selectLatestSyncRun, selectPlanItemAssigneeIds, selectPlanItemByGithubId, selectPullRequestIdsByNumbers, selectReleaseByGithubId, selectStoredRepositories, setEntryGithubId, setEntryKind, setIssueGithubId, setPlanItemGithub, setReleaseGithub,
-  moveLinkNotesToEntry, renameRepository, selectMultiIssueEntriesWithLinkNotes,
+  moveLinkNotesToEntry, renameRepository, replaceClosedEntryWithPullRequest, selectClosedEntriesFixedByPullRequests, selectMultiIssueEntriesWithLinkNotes,
   updateProjectGithub, type LinkedProject, type RemovedCopies, type SyncRunRow,
 } from '#src/server/repositories/github-sync.ts';
 import { insertIssue, updateIssueRow, updateIssueStatus } from '#src/server/repositories/issues.ts';
@@ -365,6 +365,10 @@ class ProjectSync {
       const entryId = await insertEntry(this.trx, projectId, values, entryLinks);
       await setEntryGithubId(this.trx, entryId, githubId);
       await applyClosures(this.trx, projectId, values, entryLinks);
+      // An issue seen closed before its pull request was got a "Closed on GitHub" entry; this one replaces it.
+      for (const closed of await selectClosedEntriesFixedByPullRequests(this.trx, projectId, issueIds)) {
+        await replaceClosedEntryWithPullRequest(this.trx, projectId, closed);
+      }
       this.counts.entriesAdded += 1;
       this.counts.issuesClosed += links.length;
     }
@@ -729,6 +733,28 @@ export async function repairRepeatedPullRequestNotes(
       }
     }
     return repairs;
+  });
+}
+
+export type DoubleClosure = { readonly entryId: string; readonly workDate: IsoDate; readonly title: string };
+
+/**
+ * BR-55 repair for issues closed twice: a "Closed on GitHub" entry whose issue a pull request's
+ * entry also fixes is removed, and the issue is credited to that pull request.
+ */
+export async function removeClosedEntriesFixedByPullRequests(
+  db: Db,
+  projectId: string,
+  options: { readonly dryRun: boolean },
+): Promise<readonly DoubleClosure[]> {
+  return await db.transaction().execute(async (trx) => {
+    const found = await selectClosedEntriesFixedByPullRequests(trx, projectId);
+    if (!options.dryRun) {
+      for (const closed of found) {
+        await replaceClosedEntryWithPullRequest(trx, projectId, closed);
+      }
+    }
+    return found.map((closed) => ({ entryId: closed.entryId, workDate: closed.workDate, title: closed.description }));
   });
 }
 

@@ -9,7 +9,7 @@ import { testDb } from '#tests/setup/test-db.ts';
 import { createEntry, deleteEntry } from './entries.ts';
 import { deleteRelease, updateRelease } from './releases.ts';
 import { fromGithubMessage } from './github-rows.ts';
-import { getGithubSettings, linkGithubProject, removeGithubCopies, repairRepeatedPullRequestNotes, syncProject, type SyncDeps } from './github-sync.ts';
+import { getGithubSettings, linkGithubProject, removeClosedEntriesFixedByPullRequests, removeGithubCopies, repairRepeatedPullRequestNotes, syncProject, type SyncDeps } from './github-sync.ts';
 import { deleteIssue, setIssueStatus, updateIssue } from './issues.ts';
 import { setPlanItemStatus } from './plans.ts';
 
@@ -214,6 +214,50 @@ describe('github sync', () => {
     expect(await issueRow(open.id)).toMatchObject({ status: 'resolved', resolvedOn: '2026-12-22' });
     const entry = await testDb().selectFrom('entries').select('description').where('githubId', '=', `closed:${open.id}`).executeTakeFirstOrThrow();
     expect(entry.description).toBe(`Closed on GitHub: ${open.title}`);
+  });
+
+  it('BR-55: a pull request seen after its issue closed replaces the "Closed on GitHub" entry, so the issue is closed once', async () => {
+    const project = await linkedProject();
+    const issue = anIssueOnGithub();
+    const closed = { ...issue, open: false, closedAt: '2026-12-22T09:01:00Z' };
+    const pr = aMergedPr({ body: `Closes #${String(issue.number)}` });
+    await syncProject(deps(fakeWork([issue])), project);
+    // GitHub showed the issue closed before it listed the merged pull request.
+    await syncProject(deps(fakeWork([closed])), project);
+    expect(await testDb().selectFrom('entries').select('id').where('githubId', '=', `closed:${issue.id}`).execute()).toHaveLength(1);
+
+    await syncProject(deps(fakeWork([closed], [pr])), project);
+    await syncProject(deps(fakeWork([closed], [pr])), project);
+
+    expect(await testDb().selectFrom('entries').select('id').where('githubId', '=', `closed:${issue.id}`).execute()).toHaveLength(0);
+    const row = await issueRow(issue.id);
+    const prRow = await testDb().selectFrom('pullRequests').select('id').where('projectId', '=', project.id).where('number', '=', pr.number).executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ status: 'resolved', resolvedByPrId: prRow.id });
+    const fixing = await testDb().selectFrom('entryIssues').select('entryId').where('issueId', '=', row?.id ?? '').where('resolves', '=', true).execute();
+    expect(fixing).toHaveLength(1);
+  });
+
+  it('BR-55 repair: an issue closed twice loses its "Closed on GitHub" entry; a dry run changes nothing', async () => {
+    const project = await linkedProject();
+    const issue = anIssueOnGithub();
+    const alone = anIssueOnGithub();
+    const pr = aMergedPr({ body: `Closes #${String(issue.number)}` });
+    await syncProject(deps(fakeWork([issue, alone], [pr])), project);
+    await syncProject(deps(fakeWork([{ ...alone, open: false, closedAt: '2026-12-22T15:00:00Z' }], [pr])), project);
+    // How the old sync left it: a "Closed on GitHub" entry as well as the pull request's.
+    const row = await issueRow(issue.id);
+    const [entry] = await testDb().insertInto('entries').values({ projectId: project.id, workDate: '2026-12-22', description: `Closed on GitHub: ${issue.title}`, githubId: `closed:${issue.id}` }).returning('id').execute();
+    await testDb().insertInto('entryIssues').values({ projectId: project.id, entryId: entry?.id ?? '', issueId: row?.id ?? '', resolves: true }).execute();
+    const closedEntries = async () => await testDb().selectFrom('entries').select('githubId').where('projectId', '=', project.id).where('githubId', 'like', 'closed:%').orderBy('githubId').execute();
+    expect(await closedEntries()).toHaveLength(2);
+
+    const dry = await removeClosedEntriesFixedByPullRequests(testDb(), project.id, { dryRun: true });
+    expect(dry.map((found) => found.entryId)).toEqual([entry?.id]);
+    expect(await closedEntries()).toHaveLength(2);
+
+    await removeClosedEntriesFixedByPullRequests(testDb(), project.id, { dryRun: false });
+    expect(await closedEntries()).toEqual([{ githubId: `closed:${alone.id}` }]);
+    expect(await issueRow(issue.id)).toMatchObject({ status: 'resolved' });
   });
 
   it('BR-53: a later sync follows GitHub: new dates move the plan item, a reopened issue reopens; nothing is copied twice', async () => {

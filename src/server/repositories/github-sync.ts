@@ -440,3 +440,53 @@ export async function moveLinkNotesToEntry(db: Db, entryId: string, description:
   await db.updateTable('entries').set({ description, updatedAt: new Date() }).where('id', '=', entryId).execute();
   await db.updateTable('entryIssues').set({ summary: '', cause: '', fix: '' }).where('entryId', '=', entryId).execute();
 }
+
+/** A "Closed on GitHub" entry whose issue a copied pull request's entry also fixes. */
+export type ClosedEntryFixedByPr = {
+  readonly entryId: string;
+  readonly workDate: IsoDate;
+  readonly description: string;
+  readonly issueId: string;
+  readonly pullRequestId: string | null;
+};
+
+/**
+ * BR-55: "Closed on GitHub" entries (BR-55, written by the sync) for issues that a copied pull
+ * request's entry fixes too; limited to `issueIds` when given.
+ */
+export async function selectClosedEntriesFixedByPullRequests(db: Db, projectId: string, issueIds?: readonly string[]): Promise<readonly ClosedEntryFixedByPr[]> {
+  if (issueIds?.length === 0) {
+    return [];
+  }
+  let query = db
+    .selectFrom('entries as c')
+    .innerJoin('entryIssues as ci', 'ci.entryId', 'c.id')
+    .innerJoin('entryIssues as pi', (join) => join.onRef('pi.issueId', '=', 'ci.issueId').on('pi.resolves', '=', true))
+    .innerJoin('entries as p', (join) => join.onRef('p.id', '=', 'pi.entryId').on('p.githubId', 'is not', null).on('p.githubId', 'not like', 'closed:%'))
+    .leftJoin('entryPullRequests as epr', 'epr.entryId', 'p.id')
+    .select(['c.id as entryId', 'c.workDate', 'c.description', 'ci.issueId'])
+    // min() takes no uuid: any one of the entry's pull requests will do.
+    .select(sql<string | null>`min(epr.pull_request_id::text)`.as('pullRequestId'))
+    .where('c.projectId', '=', projectId)
+    .where('c.githubId', 'like', 'closed:%')
+    .groupBy(['c.id', 'c.workDate', 'c.description', 'ci.issueId'])
+    .orderBy('c.workDate');
+  if (issueIds !== undefined) {
+    query = query.where('ci.issueId', 'in', issueIds);
+  }
+  return await query.execute();
+}
+
+/** BR-55: drops a "Closed on GitHub" entry a pull request's entry replaces; the issue is credited to that pull request. */
+export async function replaceClosedEntryWithPullRequest(db: Db, projectId: string, closed: ClosedEntryFixedByPr): Promise<void> {
+  await db.deleteFrom('entries').where('id', '=', closed.entryId).where('projectId', '=', projectId).where('githubId', 'like', 'closed:%').execute();
+  if (closed.pullRequestId !== null) {
+    await db
+      .updateTable('issues')
+      .set({ resolvedByPrId: closed.pullRequestId, updatedAt: new Date() })
+      .where('id', '=', closed.issueId)
+      .where('projectId', '=', projectId)
+      .where('resolvedByPrId', 'is', null)
+      .execute();
+  }
+}
