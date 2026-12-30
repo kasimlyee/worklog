@@ -18,7 +18,7 @@ import {
   countHandWrittenRows, deleteProjectWork, fillEntryNotes, finishSyncRun, hasHandWrittenPlanItem, insertPersonForLogin, insertSyncRun, selectEntryByGithubId, selectIssueArea, selectIssueAssigneeIds,
   selectIssueAssigneeLogins, selectIssueDates, selectIssueForGithub, selectIssuesByUrl, selectLinkedProjects, selectPeopleLogins,
   selectLatestSyncRun, selectPlanItemAssigneeIds, selectPlanItemByGithubId, selectPullRequestIdsByNumbers, selectReleaseByGithubId, selectStoredRepositories, setEntryGithubId, setEntryKind, setIssueGithubId, setPlanItemGithub, setReleaseGithub,
-  renameRepository,
+  moveLinkNotesToEntry, renameRepository, selectMultiIssueEntriesWithLinkNotes,
   updateProjectGithub, type LinkedProject, type RemovedCopies, type SyncRunRow,
 } from '#src/server/repositories/github-sync.ts';
 import { insertIssue, updateIssueRow, updateIssueStatus } from '#src/server/repositories/issues.ts';
@@ -341,20 +341,24 @@ class ProjectSync {
         if (copied.kind === null && !copied.linksIssues) {
           await setEntryKind(this.trx, copied.id, kindOfTitle(pr.title));
         }
-        const notes = pullRequestNotes(pr.body, pr.title, copied.linksIssues);
-        if (hasNotes(notes) && (await fillEntryNotes(this.trx, copied.id, copied.linksIssues, notes, entryDescription(pr, notes, copied.linksIssues)))) {
+        const onIssue = copied.issueCount === 1;
+        const notes = pullRequestNotes(pr.body, pr.title, onIssue);
+        if (hasNotes(notes) && (await fillEntryNotes(this.trx, copied.id, onIssue, notes, entryDescription(pr, notes, onIssue)))) {
           this.counts.notesAdded += 1;
         }
         continue;
       }
-      const notes = pullRequestNotes(pr.body, pr.title, issueIds.length > 0);
+      // One pull request's notes go on its one issue, or once on the entry when it fixes several.
+      const onIssue = issueIds.length === 1;
+      const notes = pullRequestNotes(pr.body, pr.title, onIssue);
       const logins = pr.author === null ? await selectIssueAssigneeLogins(this.trx, issueIds) : [pr.author];
       const personIds = await this.peopleOf(logins);
       if (personIds.length === 0) {
         continue; // A bot's change nobody is assigned to: not anyone's work.
       }
-      const description = entryDescription(pr, notes, issueIds.length > 0);
-      const links: IssueLink[] = issueIds.map((issueId) => ({ issueId, ...notes, resolves: true }));
+      const description = entryDescription(pr, notes, onIssue);
+      const issueNotes = onIssue ? notes : { summary: '', cause: '', fix: '' };
+      const links: IssueLink[] = issueIds.map((issueId) => ({ issueId, ...issueNotes, resolves: true }));
       // An entry that fixes issues takes their kind; one that names none is its title's kind (BR-58).
       const values = { workDate, description, areaId: await this.firstIssueArea(issueIds), kind: issueIds.length === 0 ? kindOfTitle(pr.title) : null };
       const entryLinks = { personIds, pullRequestIds: [await this.pullRequestId(projectId, pr)], planItems: [], issues: links };
@@ -689,15 +693,51 @@ export async function getGithubSettings(db: Db, projectId: string): Promise<Gith
   };
 }
 
+export type RepeatedNotesRepair = {
+  readonly entryId: string;
+  readonly workDate: IsoDate;
+  readonly title: string;
+  readonly issues: number;
+  /** Why it was left alone; null when it is (or would be) repaired. */
+  readonly skipped: 'notes differ' | 'text already has notes' | null;
+};
+
+/**
+ * BR-60 repair for entries copied before notes went once on the entry: a pull request entry that
+ * fixes several issues, with the same notes on every issue link, gets them once in its text and
+ * the links are cleared. Links whose notes differ were edited by someone and are left alone.
+ */
+export async function repairRepeatedPullRequestNotes(
+  db: Db,
+  projectId: string,
+  options: { readonly dryRun: boolean },
+): Promise<readonly RepeatedNotesRepair[]> {
+  return await db.transaction().execute(async (trx) => {
+    const repairs: RepeatedNotesRepair[] = [];
+    for (const entry of await selectMultiIssueEntriesWithLinkNotes(trx, projectId)) {
+      const [first] = entry.links;
+      const title = entry.description.split('\n')[0] ?? '';
+      const same = first !== undefined && entry.links.every((link) => link.summary === first.summary && link.cause === first.cause && link.fix === first.fix);
+      const skipped = !same ? 'notes differ' : entry.description.includes('\n') ? 'text already has notes' : null;
+      repairs.push({ entryId: entry.id, workDate: entry.workDate, title, issues: entry.links.length, skipped });
+      if (skipped === null && first !== undefined && !options.dryRun) {
+        const lines = ([['Issue', first.summary], ['Cause', first.cause], ['Fix', first.fix]] as const).flatMap(([label, text]) => (text === '' ? [] : [`${label}: ${text}`]));
+        await moveLinkNotesToEntry(trx, entry.id, clip(`${title}\n${lines.join('\n')}`, entryLimit));
+      }
+    }
+    return repairs;
+  });
+}
+
 function hasNotes(notes: WorkNotes): boolean {
   return notes.summary !== '' || notes.cause !== '' || notes.fix !== '';
 }
 
-/** The entry text: the title, and for an entry that fixes no issue its notes as Issue/Cause/Fix lines. */
-function entryDescription(pr: GitHubPullRequest, notes: WorkNotes, fixesIssues: boolean): string {
+/** The entry text: the title, and unless its notes sit on its one issue, its notes as Issue/Cause/Fix lines. */
+function entryDescription(pr: GitHubPullRequest, notes: WorkNotes, notesOnIssue: boolean): string {
   const title = orElse(pr.title, `#${String(pr.number)}`);
   const noteLines = ([['Issue', notes.summary], ['Cause', notes.cause], ['Fix', notes.fix]] as const).flatMap(([label, text]) =>
     text === '' ? [] : [`${label}: ${text}`],
   );
-  return clip(fixesIssues || noteLines.length === 0 ? title : `${title}\n${noteLines.join('\n')}`, entryLimit);
+  return clip(notesOnIssue || noteLines.length === 0 ? title : `${title}\n${noteLines.join('\n')}`, entryLimit);
 }

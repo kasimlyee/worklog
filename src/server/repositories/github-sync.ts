@@ -116,13 +116,24 @@ export async function setPlanItemGithub(db: Db, itemId: string, githubId: string
 export async function selectEntryByGithubId(
   db: Db,
   githubId: string,
-): Promise<{ readonly id: string; readonly kind: WorkKind | null; readonly linksIssues: boolean } | undefined> {
-  return await db
+): Promise<{ readonly id: string; readonly kind: WorkKind | null; readonly linksIssues: boolean; readonly issueCount: number } | undefined> {
+  const row = await db
     .selectFrom('entries as e')
     .select(['e.id', 'e.kind'])
-    .select((eb) => eb.exists(eb.selectFrom('entryIssues as ei').select('ei.entryId').whereRef('ei.entryId', '=', 'e.id')).$castTo<boolean>().as('linksIssues'))
+    .select((eb) =>
+      eb
+        .selectFrom('entryIssues as ei')
+        .select((count) => count.fn.countAll<string>().as('n'))
+        .whereRef('ei.entryId', '=', 'e.id')
+        .as('issueCount'),
+    )
     .where('e.githubId', '=', githubId)
     .executeTakeFirst();
+  if (row === undefined) {
+    return undefined;
+  }
+  const issueCount = Number(row.issueCount ?? 0);
+  return { id: row.id, kind: row.kind, linksIssues: issueCount > 0, issueCount };
 }
 
 /** BR-58: fills in the kind of an entry copied before kinds were read. */
@@ -131,18 +142,18 @@ export async function setEntryKind(db: Db, entryId: string, kind: WorkKind): Pro
 }
 
 /**
- * BR-60: gives a copied entry the notes it lacked. An entry that fixes issues takes them on its
- * issue links, only where all three are empty; one that fixes none takes the new text, only
- * while its text is still the bare title (one line). True when something changed.
+ * BR-60: gives a copied entry the notes it lacked. An entry that fixes one issue takes them on its
+ * issue link, only where all three are empty; one that fixes none or several takes the new text,
+ * only while its text is still the bare title (one line). True when something changed.
  */
 export async function fillEntryNotes(
   db: Db,
   entryId: string,
-  fixesIssues: boolean,
+  notesOnIssue: boolean,
   notes: { readonly summary: string; readonly cause: string; readonly fix: string },
   description: string,
 ): Promise<boolean> {
-  if (fixesIssues) {
+  if (notesOnIssue) {
     const result = await db
       .updateTable('entryIssues')
       .set({ summary: notes.summary, cause: notes.cause, fix: notes.fix })
@@ -380,4 +391,52 @@ export async function renameRepository(db: Db, { from, to }: { readonly from: Re
     issues: Number(issues.numUpdatedRows),
     releases: Number(releases.numUpdatedRows),
   };
+}
+
+/** A copied pull request's entry that fixes several issues, with each issue link's notes. */
+export type MultiIssueEntry = {
+  readonly id: string;
+  readonly workDate: IsoDate;
+  readonly description: string;
+  readonly links: readonly { readonly issueId: string; readonly summary: string; readonly cause: string; readonly fix: string }[];
+};
+
+/** BR-60 repair: copied pull request entries that fix several issues and carry notes on their links. */
+export async function selectMultiIssueEntriesWithLinkNotes(db: Db, projectId: string): Promise<readonly MultiIssueEntry[]> {
+  const entries = await db
+    .selectFrom('entries as e')
+    .innerJoin('entryIssues as ei', 'ei.entryId', 'e.id')
+    .select(['e.id', 'e.workDate', 'e.description'])
+    .where('e.projectId', '=', projectId)
+    .where('e.githubId', 'is not', null)
+    .where('e.githubId', 'not like', 'closed:%')
+    .groupBy(['e.id', 'e.workDate', 'e.description'])
+    .having((eb) => eb.fn.countAll(), '>', 1)
+    .having((eb) => eb.fn.countAll().filterWhere((w) => w.or([w('ei.summary', '<>', ''), w('ei.cause', '<>', ''), w('ei.fix', '<>', '')])), '>', 0)
+    .orderBy('e.workDate')
+    .execute();
+  if (entries.length === 0) {
+    return [];
+  }
+  const links = await db
+    .selectFrom('entryIssues')
+    .select(['entryId', 'issueId', 'summary', 'cause', 'fix'])
+    .where(
+      'entryId',
+      'in',
+      entries.map((entry) => entry.id),
+    )
+    .execute();
+  return entries.map((entry) => ({
+    id: entry.id,
+    workDate: entry.workDate,
+    description: entry.description,
+    links: links.filter((link) => link.entryId === entry.id).map(({ issueId, summary, cause, fix }) => ({ issueId, summary, cause, fix })),
+  }));
+}
+
+/** BR-60 repair: the entry's notes move from its issue links into its text. */
+export async function moveLinkNotesToEntry(db: Db, entryId: string, description: string): Promise<void> {
+  await db.updateTable('entries').set({ description, updatedAt: new Date() }).where('id', '=', entryId).execute();
+  await db.updateTable('entryIssues').set({ summary: '', cause: '', fix: '' }).where('entryId', '=', entryId).execute();
 }

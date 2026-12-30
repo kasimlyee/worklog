@@ -9,7 +9,7 @@ import { testDb } from '#tests/setup/test-db.ts';
 import { createEntry, deleteEntry } from './entries.ts';
 import { deleteRelease, updateRelease } from './releases.ts';
 import { fromGithubMessage } from './github-rows.ts';
-import { getGithubSettings, linkGithubProject, removeGithubCopies, syncProject, type SyncDeps } from './github-sync.ts';
+import { getGithubSettings, linkGithubProject, removeGithubCopies, repairRepeatedPullRequestNotes, syncProject, type SyncDeps } from './github-sync.ts';
 import { deleteIssue, setIssueStatus, updateIssue } from './issues.ts';
 import { setPlanItemStatus } from './plans.ts';
 
@@ -346,6 +346,59 @@ describe('github sync', () => {
     expect((await entryOf(own.id)).description).toBe('feat: wallet\nIssue: Adds a wallet screen.\nFix: Balance; History');
     const third = await syncProject(deps(fakeWork([issue], [fixing, own])), project);
     expect(third.ok && third.value.counts.notesAdded).toBe(0);
+  });
+
+  it('BR-60: a pull request that fixes several issues keeps its notes once, on the entry, and later runs leave its links empty', async () => {
+    const project = await linkedProject();
+    const first = anIssueOnGithub();
+    const second = anIssueOnGithub();
+    const pr = aMergedPr({
+      title: 'feat: app review changes',
+      body: `Closes #${String(first.number)}, closes #${String(second.number)}\n\n**Issue:** review asked for changes\n**Cause:** screens differ\n**Fix:** applied them`,
+    });
+
+    await syncProject(deps(fakeWork([first, second], [pr])), project);
+    await syncProject(deps(fakeWork([first, second], [pr])), project);
+
+    const entry = await testDb().selectFrom('entries').select(['id', 'description']).where('githubId', '=', pr.id).executeTakeFirstOrThrow();
+    expect(entry.description).toBe('feat: app review changes\nIssue: review asked for changes\nCause: screens differ\nFix: applied them');
+    const links = await testDb().selectFrom('entryIssues').select(['summary', 'cause', 'fix', 'resolves']).where('entryId', '=', entry.id).execute();
+    expect(links).toEqual([
+      { summary: '', cause: '', fix: '', resolves: true },
+      { summary: '', cause: '', fix: '', resolves: true },
+    ]);
+  });
+
+  it('BR-60 repair: notes repeated on every issue link of an older copy move once into its text; a dry run and edited notes change nothing', async () => {
+    const project = await linkedProject();
+    const issues = [anIssueOnGithub(), anIssueOnGithub(), anIssueOnGithub()];
+    const repeated = aMergedPr({ title: 'feat: many', body: `Closes #${String(issues[0]?.number)}, closes #${String(issues[1]?.number)}` });
+    const edited = aMergedPr({ title: 'fix: two', body: `Closes #${String(issues[1]?.number)}, closes #${String(issues[2]?.number)}` });
+    await syncProject(deps(fakeWork(issues, [repeated, edited])), project);
+    const entryId = async (githubId: string) => (await testDb().selectFrom('entries').select('id').where('githubId', '=', githubId).executeTakeFirstOrThrow()).id;
+    const repeatedId = await entryId(repeated.id);
+    const editedId = await entryId(edited.id);
+    // How copies were written before: the same notes on every link, the text a bare title.
+    await testDb().updateTable('entries').set({ description: 'feat: many' }).where('id', '=', repeatedId).execute();
+    await testDb().updateTable('entryIssues').set({ summary: 'asked', cause: 'differs', fix: 'done' }).where('entryId', 'in', [repeatedId, editedId]).execute();
+    const [editedLink] = await testDb().selectFrom('entryIssues').select('issueId').where('entryId', '=', editedId).execute();
+    await testDb().updateTable('entryIssues').set({ fix: 'done by hand' }).where('entryId', '=', editedId).where('issueId', '=', editedLink?.issueId ?? '').execute();
+    const snapshot = async () => await testDb().selectFrom('entryIssues').select(['entryId', 'issueId', 'summary', 'cause', 'fix']).where('entryId', 'in', [repeatedId, editedId]).orderBy('entryId').orderBy('issueId').execute();
+    const before = await snapshot();
+
+    const dry = await repairRepeatedPullRequestNotes(testDb(), project.id, { dryRun: true });
+    expect(dry.map(({ entryId: id, issues: n, skipped }) => ({ id, n, skipped })).sort((a, b) => a.id.localeCompare(b.id))).toEqual(
+      [{ id: repeatedId, n: 2, skipped: null }, { id: editedId, n: 2, skipped: 'notes differ' }].sort((a, b) => a.id.localeCompare(b.id)),
+    );
+    expect(await snapshot()).toEqual(before);
+
+    await repairRepeatedPullRequestNotes(testDb(), project.id, { dryRun: false });
+    const text = await testDb().selectFrom('entries').select('description').where('id', '=', repeatedId).executeTakeFirstOrThrow();
+    expect(text.description).toBe('feat: many\nIssue: asked\nCause: differs\nFix: done');
+    const after = await snapshot();
+    expect(after.filter((link) => link.entryId === repeatedId).every((link) => link.summary === '' && link.cause === '' && link.fix === '')).toBe(true);
+    expect(after.filter((link) => link.entryId === editedId)).toEqual(before.filter((link) => link.entryId === editedId));
+    expect(await repairRepeatedPullRequestNotes(testDb(), project.id, { dryRun: true })).toHaveLength(1);
   });
 
   it('BR-59: a published release is copied once, with the pull requests its notes list, and cannot be changed here', async () => {
